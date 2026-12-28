@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+
+# Keep example environment files
+!.env.example
+
+# Generated Prisma Client
+backend/generated/
+
+# AI agent configurations
+backend/.agents/
+backend/.claude/
+backend/.windsurf/
+
+# Build output
+dist/
