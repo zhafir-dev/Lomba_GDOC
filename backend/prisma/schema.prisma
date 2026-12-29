@@ -1,13 +1,433 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
+// FarmStock AI — Lohh Error. Database MVP, PostgreSQL + Prisma 7.
+// SQL migration adds constraints and triggers not expressible in Prisma.
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider               = "prisma-client"
+  output                 = "../generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "mts"
+  importFileExtension    = "mts"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserRole {
+  OWNER
+  OPERATOR
+}
+
+enum FlockType {
+  BROILER
+  LAYER
+}
+
+enum ItemCategory {
+  FEED
+  VITAMIN
+  MEDICINE
+  EQUIPMENT
+}
+
+enum BatchState {
+  AVAILABLE
+  HELD
+}
+
+enum MovementType {
+  IN
+  OUT
+  ADJUST_IN
+  ADJUST_OUT
+  DISPOSAL
+}
+
+enum AnalysisStatus {
+  RUNNING
+  READY
+  NO_REORDER
+  NEEDS_CONFIRMATION
+  FAILED
+}
+
+enum ToolStatus {
+  OK
+  ERROR
+}
+
+enum PlanStatus {
+  PENDING_APPROVAL
+  STALE
+  APPROVED
+  REJECTED
+  CANCELLED
+  CLOSED
+}
+
+enum DecisionType {
+  APPROVE
+  REJECT
+  CANCEL
+  CLOSE
+}
+
+model Farm {
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String            @db.VarChar(150)
+  timezone            String            @default("Asia/Jakarta") @db.VarChar(60)
+  nearExpiryDays      Int               @default(7) @map("near_expiry_days")
+  defaultCoverageDays Int               @default(3) @map("default_coverage_days")
+  revision            BigInt            @default(0)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  users               User[]
+  flocks              Flock[]
+  items               Item[]
+  movements           StockMovement[]
+  movementRequests    MovementRequest[]
+  usageChecks         UsageDayCheck[]
+  suppliers           Supplier[]
+  analysisRuns        AnalysisRun[]
+  purchasePlans       PurchasePlan[]
+  auditLogs           AuditLog[]
+
+  @@map("farms")
+}
+
+model User {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId        String          @map("farm_id") @db.Uuid
+  name          String          @db.VarChar(150)
+  email         String          @unique @db.VarChar(254)
+  passwordHash  String          @map("password_hash")
+  role          UserRole        @default(OPERATOR)
+  isActive      Boolean         @default(true) @map("is_active")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  farm          Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sessions      Session[]
+  verifiedRules FeedRule[]
+  movements     StockMovement[]
+  usageChecks   UsageDayCheck[]
+  analysisRuns  AnalysisRun[]
+  purchasePlans PurchasePlan[]
+  planDecisions PlanDecision[]
+  auditLogs     AuditLog[]
+
+  @@index([farmId])
+  @@map("users")
+}
+
+model Session {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model Flock {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId           String          @map("farm_id") @db.Uuid
+  name             String          @db.VarChar(150)
+  type             FlockType
+  hatchDate        DateTime        @map("hatch_date") @db.Date
+  activePopulation Int             @map("active_population")
+  isActive         Boolean         @default(true) @map("is_active")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  farm             Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feedRules        FeedRule[]
+  movements        StockMovement[]
+
+  @@index([farmId, isActive])
+  @@map("flocks")
+}
+
+model Item {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId         String          @map("farm_id") @db.Uuid
+  sku            String          @db.VarChar(80)
+  name           String          @db.VarChar(150)
+  category       ItemCategory
+  baseUnit       String          @map("base_unit") @db.VarChar(20)
+  expiryRequired Boolean         @default(false) @map("expiry_required")
+  minStock       Decimal         @default(0) @map("min_stock") @db.Decimal(14, 3)
+  isActive       Boolean         @default(true) @map("is_active")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  farm           Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feedRules      FeedRule[]
+  batches        Batch[]
+  usageChecks    UsageDayCheck[]
+  offers         SupplierOffer[]
+  analysisRuns   AnalysisRun[]
+  purchasePlans  PurchasePlan[]
+
+  @@unique([farmId, sku])
+  @@index([farmId, category])
+  @@map("items")
+}
+
+model FeedRule {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  flockId      String   @map("flock_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  ageFromDays  Int      @map("age_from_days")
+  ageToDays    Int      @map("age_to_days")
+  kgPerBirdDay Decimal  @map("kg_per_bird_day") @db.Decimal(10, 5)
+  sourceNote   String   @map("source_note")
+  verifiedBy   String   @map("verified_by") @db.Uuid
+  verifiedAt   DateTime @map("verified_at") @db.Timestamptz(3)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  flock        Flock    @relation(fields: [flockId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item         Item     @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  verifier     User     @relation(fields: [verifiedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([flockId, itemId, isActive])
+  @@index([itemId])
+  @@index([verifiedBy])
+  @@map("feed_rules")
+}
+
+model Batch {
+  id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  itemId       String          @map("item_id") @db.Uuid
+  batchCode    String          @map("batch_code") @db.VarChar(100)
+  receivedDate DateTime        @map("received_date") @db.Date
+  expiryDate   DateTime?       @map("expiry_date") @db.Date
+  state        BatchState      @default(AVAILABLE)
+  balanceQty   Decimal         @default(0) @map("balance_qty") @db.Decimal(14, 3)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  item         Item            @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  movements    StockMovement[]
+
+  @@unique([itemId, batchCode])
+  @@index([itemId, expiryDate, receivedDate])
+  @@map("batches")
+}
+
+model MovementRequest {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId      String          @map("farm_id") @db.Uuid
+  requestKey  String          @map("request_key") @db.VarChar(100)
+  payloadHash String          @map("payload_hash") @db.VarChar(128)
+  resultJson  Json            @default("{}") @map("result_json")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  movements   StockMovement[]
+
+  @@unique([farmId, requestKey])
+  @@map("movement_requests")
+}
+
+model StockMovement {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId            String          @map("farm_id") @db.Uuid
+  batchId           String          @map("batch_id") @db.Uuid
+  flockId           String?         @map("flock_id") @db.Uuid
+  type              MovementType
+  qty               Decimal         @db.Decimal(14, 3)
+  reason            String?
+  relatedMovementId String?         @map("related_movement_id") @db.Uuid
+  requestKey        String          @map("request_key") @db.VarChar(100)
+  actorId           String          @map("actor_id") @db.Uuid
+  occurredAt        DateTime        @map("occurred_at") @db.Timestamptz(3)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  farm              Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  batch             Batch           @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  flock             Flock?          @relation(fields: [flockId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor             User            @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  request           MovementRequest @relation(fields: [farmId, requestKey], references: [farmId, requestKey], onDelete: Restrict, onUpdate: Restrict)
+  relatedMovement   StockMovement?  @relation("MovementCorrections", fields: [relatedMovementId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  corrections       StockMovement[] @relation("MovementCorrections")
+
+  @@unique([farmId, requestKey, batchId])
+  @@index([batchId, occurredAt])
+  @@index([flockId, occurredAt])
+  @@index([actorId])
+  @@index([farmId, occurredAt])
+  @@index([relatedMovementId])
+  @@map("stock_movements")
+}
+
+model UsageDayCheck {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId      String   @map("farm_id") @db.Uuid
+  itemId      String   @map("item_id") @db.Uuid
+  usageDate   DateTime @map("usage_date") @db.Date
+  confirmedBy String   @map("confirmed_by") @db.Uuid
+  confirmedAt DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(3)
+  note        String?
+  farm        Farm     @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item        Item     @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  confirmer   User     @relation(fields: [confirmedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([itemId, usageDate])
+  @@index([farmId, usageDate])
+  @@index([confirmedBy])
+  @@map("usage_day_checks")
+}
+
+model Supplier {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId      String          @map("farm_id") @db.Uuid
+  name        String          @db.VarChar(150)
+  contactNote String?         @map("contact_note")
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  farm        Farm            @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offers      SupplierOffer[]
+
+  @@index([farmId, active])
+  @@map("suppliers")
+}
+
+model SupplierOffer {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supplierId        String         @map("supplier_id") @db.Uuid
+  itemId            String         @map("item_id") @db.Uuid
+  packSize          Decimal        @map("pack_size") @db.Decimal(14, 3)
+  packLabel         String         @map("pack_label") @db.VarChar(80)
+  pricePerPackIdr   Decimal        @map("price_per_pack_idr") @db.Decimal(18, 0)
+  leadTimeDays      Int            @map("lead_time_days")
+  verifiedAt        DateTime       @map("verified_at") @db.Timestamptz(3)
+  isActive          Boolean        @default(true) @map("is_active")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  supplier          Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item              Item           @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedAnalyses AnalysisRun[]  @relation("RequestedOffer")
+  selectedAnalyses  AnalysisRun[]  @relation("SelectedOffer")
+  purchasePlans     PurchasePlan[]
+
+  @@index([supplierId, itemId])
+  @@index([itemId, isActive])
+  @@map("supplier_offers")
+}
+
+model AnalysisRun {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId           String         @map("farm_id") @db.Uuid
+  itemId           String         @map("item_id") @db.Uuid
+  requestedOfferId String?        @map("requested_offer_id") @db.Uuid
+  selectedOfferId  String?        @map("selected_offer_id") @db.Uuid
+  initiatedBy      String         @map("initiated_by") @db.Uuid
+  revision         BigInt
+  asOfDate         DateTime       @map("as_of_date") @db.Date
+  coverageDays     Int            @map("coverage_days")
+  status           AnalysisStatus @default(RUNNING)
+  inputsSnapshot   Json           @map("inputs_snapshot")
+  forecast         Json?
+  modelSummary     Json?          @map("model_summary")
+  modelId          String?        @map("model_id") @db.VarChar(150)
+  errorCode        String?        @map("error_code") @db.VarChar(100)
+  startedAt        DateTime       @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt       DateTime?      @map("finished_at") @db.Timestamptz(3)
+  farm             Farm           @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item             Item           @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedOffer   SupplierOffer? @relation("RequestedOffer", fields: [requestedOfferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  selectedOffer    SupplierOffer? @relation("SelectedOffer", fields: [selectedOfferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  initiator        User           @relation(fields: [initiatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  toolLogs         AgentToolLog[]
+  purchasePlans    PurchasePlan[]
+
+  @@index([farmId, itemId, startedAt])
+  @@index([farmId, status])
+  @@index([initiatedBy])
+  @@index([requestedOfferId])
+  @@index([selectedOfferId])
+  @@map("analysis_runs")
+}
+
+model AgentToolLog {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  analysisRunId String      @map("analysis_run_id") @db.Uuid
+  toolName      String      @map("tool_name") @db.VarChar(100)
+  args          Json
+  resultSummary Json        @map("result_summary")
+  status        ToolStatus
+  durationMs    Int         @map("duration_ms")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  analysisRun   AnalysisRun @relation(fields: [analysisRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([analysisRunId, createdAt])
+  @@map("agent_tool_logs")
+}
+
+model PurchasePlan {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId           String         @map("farm_id") @db.Uuid
+  analysisRunId    String         @map("analysis_run_id") @db.Uuid
+  itemId           String         @map("item_id") @db.Uuid
+  offerId          String         @map("offer_id") @db.Uuid
+  revision         BigInt
+  status           PlanStatus     @default(PENDING_APPROVAL)
+  recommendedPacks Int            @map("recommended_packs")
+  requestedPacks   Int            @map("requested_packs")
+  packSizeSnapshot Decimal        @map("pack_size_snapshot") @db.Decimal(14, 3)
+  priceSnapshot    Decimal        @map("price_snapshot") @db.Decimal(18, 0)
+  leadDaysSnapshot Int            @map("lead_days_snapshot")
+  totalIdr         Decimal        @map("total_idr") @db.Decimal(18, 0)
+  snapshot         Json
+  editReason       String?        @map("edit_reason")
+  createdBy        String         @map("created_by") @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  farm             Farm           @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  analysisRun      AnalysisRun    @relation(fields: [analysisRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  item             Item           @relation(fields: [itemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offer            SupplierOffer  @relation(fields: [offerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator          User           @relation(fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decisions        PlanDecision[]
+
+  @@index([farmId, status])
+  @@index([itemId, createdAt])
+  @@index([analysisRunId])
+  @@index([offerId])
+  @@index([createdBy])
+  @@map("purchase_plans")
+}
+
+model PlanDecision {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purchasePlanId String       @map("purchase_plan_id") @db.Uuid
+  decidedBy      String       @map("decided_by") @db.Uuid
+  decision       DecisionType
+  reason         String?
+  snapshot       Json
+  decidedAt      DateTime     @default(now()) @map("decided_at") @db.Timestamptz(3)
+  purchasePlan   PurchasePlan @relation(fields: [purchasePlanId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decider        User         @relation(fields: [decidedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([purchasePlanId, decision])
+  @@index([decidedBy])
+  @@map("plan_decisions")
+}
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId     String   @map("farm_id") @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(100)
+  entityId   String   @map("entity_id") @db.Uuid
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  farm       Farm     @relation(fields: [farmId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([farmId, createdAt])
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
 }
