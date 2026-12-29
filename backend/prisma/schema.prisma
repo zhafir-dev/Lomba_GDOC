@@ -1,13 +1,204 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
+// FarmStock AI MVP - one farm per deployment. 9 tables.
 generator client {
-  provider = "prisma-client"
-  output   = "../generated/prisma"
+  provider               = "prisma-client"
+  output                 = "../generated/prisma"
+  moduleFormat           = "esm"
+  generatedFileExtension = "mts"
+  importFileExtension    = "mts"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum UserRole {
+  owner
+  staff
+}
+
+enum FlockType {
+  broiler
+  layer
+}
+
+enum ItemCategory {
+  feed
+  vitamin
+  medication
+  disinfectant
+  equipment
+}
+
+enum BatchState {
+  available
+  held
+}
+
+enum MovementType {
+  in
+  out
+  adjust_in
+  adjust_out
+  disposal
+}
+
+enum AnalysisStatus {
+  running
+  success
+  failed
+}
+
+enum PlanStatus {
+  pending
+  approved
+  rejected
+}
+
+model User {
+  id           Int             @id @default(autoincrement())
+  name         String          @db.VarChar(150)
+  email        String          @unique @db.VarChar(254)
+  passwordHash String          @map("password_hash")
+  role         UserRole        @default(staff)
+  isActive     Boolean         @default(true) @map("is_active")
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  movements    StockMovement[]
+  analyses     AnalysisRun[]
+  decisions    PurchasePlan[]
+
+  @@map("users")
+}
+
+model Flock {
+  id         Int             @id @default(autoincrement())
+  name       String          @db.VarChar(150)
+  breedType  FlockType       @map("breed_type")
+  population Int
+  hatchDate  DateTime        @map("hatch_date") @db.Date
+  isActive   Boolean         @default(true) @map("is_active")
+  feedRules  FeedRule[]
+  movements  StockMovement[]
+
+  @@map("flocks")
+}
+
+model Supplier {
+  id       Int     @id @default(autoincrement())
+  name     String  @db.VarChar(150)
+  contact  String  @db.VarChar(200)
+  address  String?
+  isActive Boolean @default(true) @map("is_active")
+  items    Item[]
+
+  @@map("suppliers")
+}
+
+model Item {
+  id             Int            @id @default(autoincrement())
+  supplierId     Int?           @map("supplier_id")
+  name           String         @db.VarChar(150)
+  category       ItemCategory
+  unit           String         @db.VarChar(20)
+  minStockAlert  Decimal        @default(0) @map("min_stock_alert") @db.Decimal(14, 3)
+  pricePerUnit   Decimal?       @map("price_per_unit") @db.Decimal(18, 2)
+  leadTimeDays   Int?           @map("lead_time_days")
+  expiryRequired Boolean        @default(false) @map("expiry_required")
+  isActive       Boolean        @default(true) @map("is_active")
+  supplier       Supplier?      @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  batches        Batch[]
+  feedRules      FeedRule[]
+  purchasePlans  PurchasePlan[]
+
+  @@index([supplierId])
+  @@index([category])
+  @@map("items")
+}
+
+model Batch {
+  id           Int             @id @default(autoincrement())
+  itemId       Int             @map("item_id")
+  batchCode    String          @map("batch_code") @db.VarChar(100)
+  initialQty   Decimal         @default(0) @map("initial_qty") @db.Decimal(14, 3)
+  remainingQty Decimal         @default(0) @map("remaining_qty") @db.Decimal(14, 3)
+  arrivalDate  DateTime        @map("arrival_date") @db.Date
+  expiryDate   DateTime?       @map("expiry_date") @db.Date
+  state        BatchState      @default(available)
+  item         Item            @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  movements    StockMovement[]
+
+  @@unique([itemId, batchCode])
+  @@index([itemId, expiryDate, arrivalDate])
+  @@map("batches")
+}
+
+model StockMovement {
+  id           Int          @id @default(autoincrement())
+  batchId      Int          @map("batch_id")
+  flockId      Int?         @map("flock_id")
+  userId       Int          @map("user_id")
+  type         MovementType
+  quantity     Decimal      @db.Decimal(14, 3)
+  notes        String?
+  requestKey   String       @map("request_key") @db.VarChar(100)
+  movementDate DateTime     @default(now()) @map("movement_date") @db.Timestamptz(3)
+  batch        Batch        @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  flock        Flock?       @relation(fields: [flockId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([requestKey, batchId])
+  @@index([batchId, movementDate])
+  @@index([flockId, movementDate])
+  @@map("stock_movements")
+}
+
+model FeedRule {
+  id           Int     @id @default(autoincrement())
+  flockId      Int     @map("flock_id")
+  itemId       Int     @map("item_id")
+  ageFromDays  Int     @map("age_from_days")
+  ageToDays    Int     @map("age_to_days")
+  kgPerBirdDay Decimal @map("kg_per_bird_day") @db.Decimal(10, 5)
+  sourceNote   String  @map("source_note")
+  flock        Flock   @relation(fields: [flockId], references: [id], onDelete: Restrict)
+  item         Item    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([flockId, itemId, ageFromDays])
+  @@map("feed_rules")
+}
+
+model AnalysisRun {
+  id                Int            @id @default(autoincrement())
+  triggeredByUserId Int            @map("triggered_by_user_id")
+  status            AnalysisStatus @default(running)
+  startedAt         DateTime       @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt        DateTime?      @map("finished_at") @db.Timestamptz(3)
+  inputSnapshot     Json           @default("{}") @map("input_snapshot")
+  aiSummaryLog      Json           @default("{}") @map("ai_summary_log")
+  triggeredBy       User           @relation(fields: [triggeredByUserId], references: [id], onDelete: Restrict)
+  purchasePlans     PurchasePlan[]
+
+  @@index([startedAt])
+  @@map("analysis_runs")
+}
+
+model PurchasePlan {
+  id               Int         @id @default(autoincrement())
+  runId            Int         @map("run_id")
+  itemId           Int         @map("item_id")
+  suggestedQty     Decimal     @map("suggested_qty") @db.Decimal(14, 3)
+  adjustedQty      Decimal?    @map("adjusted_qty") @db.Decimal(14, 3)
+  estimatedCost    Decimal     @map("estimated_cost") @db.Decimal(18, 2)
+  supplierSnapshot Json        @map("supplier_snapshot")
+  aiReason         String      @map("ai_reason")
+  status           PlanStatus  @default(pending)
+  decisionNotes    String?     @map("decision_notes")
+  decidedAt        DateTime?   @map("decided_at") @db.Timestamptz(3)
+  decidedByUserId  Int?        @map("decided_by_user_id")
+  run              AnalysisRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  item             Item        @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  decidedBy        User?       @relation(fields: [decidedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([runId])
+  @@index([itemId, status])
+  @@map("purchase_plans")
 }
