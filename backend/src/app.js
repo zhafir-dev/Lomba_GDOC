@@ -1,0 +1,51 @@
+// Load environment variables from .env
+require('dotenv/config');
+
+// Import Express
+const express = require('express');
+
+// Import session libraries
+const session = require('express-session');
+const MemoryStore = require('memorystore')(session);
+
+// Import authentication routes
+const authRoutes = require('./routes/auth.routes');
+
+// Create an Express application
+const app = express();
+
+// Parse incoming JSON requests
+app.use(express.json());
+
+// Configure session middleware
+app.use(
+    session({
+        // Secret used to sign the session cookie
+        secret: process.env.SESSION_SECRET,
+
+        // Use MemoryStore to store sessions temporarily
+        store: new MemoryStore({
+            checkPeriod: 86400000 // Clean expired sessions every 24 hours
+        }),
+
+        // Don't save sessions that haven't changed
+        resave: false,
+
+        // Don't create sessions for visitors who haven't logged in
+        saveUninitialized: false,
+
+        // Cookie configuration
+        cookie: {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            maxAge: 8 * 60 * 60 * 1000 // 8 hours
+        }
+    })
+);
+
+// Routes
+app.use('/api/v1/auth', authRoutes);
+
+// Export the Express application
+module.exports = app;
