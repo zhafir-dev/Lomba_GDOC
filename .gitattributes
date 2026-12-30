@@ -1,0 +1,2 @@
+# Keep the migration SQL byte-for-byte compatible with the tested PostgreSQL migration.
+backend/prisma/migrations/** text eol=lf
