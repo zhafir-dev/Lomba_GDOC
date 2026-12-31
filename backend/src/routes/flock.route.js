@@ -10,4 +10,7 @@ router.get('/', authMiddleware.requireAuth, flockController.getFlocks);
 // GET /flocks/:id
 router.get('/:id', authMiddleware.requireAuth, flockController.getFlockById);
 
+// POST /flocks
+router.post('/', authMiddleware.requireAuth, authMiddleware.requireOwner, flockController.createFlock);
+
 module.exports = router;

@@ -229,7 +229,111 @@ const getFlockById = async (req, res, next) => {
     }
 };
 
+// POST /flocks
+const createFlock = async (req, res, next) => {
+    try {
+        if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid request body.'
+                }
+            });
+        }
+
+        const allowedFields = ['name', 'breedType', 'population', 'hatchDate', 'isActive'];
+        const unknownFields = Object.keys(req.body).filter(
+            (field) => !allowedFields.includes(field)
+        );
+
+        if (unknownFields.length > 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Unknown field in request body.'
+                }
+            });
+        }
+
+        const { name, breedType, population, hatchDate, isActive } = req.body;
+
+        if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 150) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'name must be a non-empty string with at most 150 characters.'
+                }
+            });
+        }
+
+        if (typeof breedType !== 'string' || !VALID_BREED_TYPES.includes(breedType)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'breedType must be broiler or layer.'
+                }
+            });
+        }
+
+        if (!isNonNegativeInt(population)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'population must be an integer greater than or equal to 0.'
+                }
+            });
+        }
+
+        if (!isValidDate(hatchDate)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'hatchDate must be a valid date in YYYY-MM-DD format.'
+                }
+            });
+        }
+
+        if (isActive !== undefined && typeof isActive !== 'boolean') {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'isActive must be a boolean.'
+                }
+            });
+        }
+
+        const today = getOperationalDate();
+
+        if (hatchDate > today) {
+            return res.status(422).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'hatchDate cannot be in the future.'
+                }
+            });
+        }
+
+        const created = await prisma.flock.create({
+            data: {
+                name: name.trim(),
+                breedType,
+                population,
+                hatchDate: new Date(`${hatchDate}T00:00:00.000Z`),
+                isActive: isActive !== undefined ? isActive : true
+            }
+        });
+
+        return res.status(201).json({
+            data: formatFlockDto(created, today)
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+
 module.exports = {
     getFlocks,
-    getFlockById
+    getFlockById,
+    createFlock
 };
