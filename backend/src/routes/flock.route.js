@@ -7,4 +7,7 @@ const flockController = require('../controllers/flock.controller');
 // GET /flocks
 router.get('/', authMiddleware.requireAuth, flockController.getFlocks);
 
+// GET /flocks/:id
+router.get('/:id', authMiddleware.requireAuth, flockController.getFlockById);
+
 module.exports = router;

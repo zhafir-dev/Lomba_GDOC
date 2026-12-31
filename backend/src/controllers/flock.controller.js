@@ -192,6 +192,44 @@ const getFlocks = async (req, res, next) => {
     }
 };
 
+// GET /flocks/:id
+const getFlockById = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+
+        if (!isPositiveIntString(id)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Flock id must be a positive integer.'
+                }
+            });
+        }
+
+        const flock = await prisma.flock.findUnique({
+            where: { id: Number(id) }
+        });
+
+        if (!flock) {
+            return res.status(404).json({
+                error: {
+                    code: 'NOT_FOUND',
+                    message: 'Flock not found.'
+                }
+            });
+        }
+
+        const today = getOperationalDate();
+
+        return res.status(200).json({
+            data: formatFlockDto(flock, today)
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
-    getFlocks
+    getFlocks,
+    getFlockById
 };
