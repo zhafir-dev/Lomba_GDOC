@@ -12,6 +12,7 @@ const MemoryStore = require('memorystore')(session);
 const authRoutes = require('./routes/auth.route');
 const userRoutes = require('./routes/user.route');
 const itemRoutes = require('./routes/item.route');
+const batchRoutes = require('./routes/batch.route');
 
 // Create an Express application
 const app = express();
@@ -50,6 +51,7 @@ app.use(
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/items', itemRoutes);
+app.use('/api/v1/batches', batchRoutes);
 
 // Export the Express application
 module.exports = app;
