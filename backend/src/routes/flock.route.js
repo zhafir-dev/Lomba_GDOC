@@ -13,4 +13,8 @@ router.get('/:id', authMiddleware.requireAuth, flockController.getFlockById);
 // POST /flocks
 router.post('/', authMiddleware.requireAuth, authMiddleware.requireOwner, flockController.createFlock);
 
+// PATCH /flocks/:id
+router.patch('/:id', authMiddleware.requireAuth, authMiddleware.requireOwner, flockController.updateFlock);
+
+
 module.exports = router;
