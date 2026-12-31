@@ -9,7 +9,7 @@ const session = require('express-session');
 const MemoryStore = require('memorystore')(session);
 
 // Import authentication routes
-const authRoutes = require('./routes/auth.routes');
+const authRoutes = require('./routes/auth.route');
 
 // Create an Express application
 const app = express();

@@ -45,8 +45,11 @@ const loginLimiter = rateLimit({
 // POST /auth/login
 router.post('/login', loginLimiter, authController.login);
 
-// GET /auth/me
+// GET /auth/me (note: orang2 yang udah authenticated/login bisa ngeaccess route ini, klo belum nanti ndak bisa)
 router.get('/me', authMiddleware.requireAuth, authController.getMe);
+
+// POST /auth/logout (note: cuman orang2 yang authenticated bisa logout, klo yang belum ndak bisa)
+router.post('/logout', authMiddleware.requireAuth, authController.logout);
 
 // Export router
 module.exports = router;

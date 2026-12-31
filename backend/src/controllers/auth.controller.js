@@ -136,8 +136,34 @@ const getMe = async (req, res, next) => {
     }
 };
 
+// Handle POST /auth/logout
+const logout = (req, res, next) => {
+
+    // Destroy the current session on the server
+    req.session.destroy((error) => {
+
+        // Handle session destruction errors
+        if (error) {
+            return next(error);
+        }
+
+        // Clear the session cookie from the browser
+        res.clearCookie('connect.sid', {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            path: '/'
+        });
+
+        // Return 204 No Content after successful logout
+        return res.status(204).send();
+    });
+};
+
+
 // Export login controller
 module.exports = {
     login,
-    getMe
+    getMe,
+    logout
 };
