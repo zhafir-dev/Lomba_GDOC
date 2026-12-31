@@ -13,4 +13,7 @@ router.get('/', authMiddleware.requireAuth, stockMovementController.getStockMove
 // POST /stock-movements/in
 router.post('/in', authMiddleware.requireAuth, stockMovementController.recordIncomingStock);
 
+// POST /stock-movements/out
+router.post('/out', authMiddleware.requireAuth, stockMovementController.recordOutgoingStock);
+
 module.exports = router;

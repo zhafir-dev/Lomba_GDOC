@@ -875,8 +875,446 @@ const recordIncomingStock = async (req, res, next) => {
     }
 };
 
+// Handle POST /stock-movements/out
+const recordOutgoingStock = async (req, res, next) => {
+    try {
+        const userId = req.session.userId;
+
+        if (
+            !req.body ||
+            typeof req.body !== 'object' ||
+            Array.isArray(req.body)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid request body.'
+                }
+            });
+        }
+
+        const allowedFields = [
+            'itemId',
+            'flockId',
+            'quantity',
+            'notes',
+            'requestKey'
+        ];
+
+        const unknownFields = Object.keys(req.body).filter(
+            field => !allowedFields.includes(field)
+        );
+
+        if (unknownFields.length > 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Unknown field in request body.'
+                }
+            });
+        }
+
+        const {
+            itemId,
+            flockId,
+            quantity,
+            notes,
+            requestKey
+        } = req.body;
+
+        if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'itemId must be a positive integer.'
+                }
+            });
+        }
+
+        const hasFlockId = flockId !== undefined && flockId !== null;
+        if (hasFlockId && (!Number.isSafeInteger(flockId) || flockId <= 0)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'flockId must be null or a positive integer.'
+                }
+            });
+        }
+
+        if (
+            typeof quantity !== 'string' ||
+            !/^(0|[1-9]\d{0,10})(\.\d{1,3})?$/.test(quantity)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'quantity must be a positive decimal string with at most 3 decimal places.'
+                }
+            });
+        }
+
+        const requestedMilliUnits = decimalToMilliUnits(quantity);
+        if (requestedMilliUnits <= 0n) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'quantity must be greater than zero.'
+                }
+            });
+        }
+
+        const normalizedQuantity = milliUnitsToDecimal(requestedMilliUnits);
+
+        if (notes !== undefined && notes !== null && typeof notes !== 'string') {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'notes must be a string or null.'
+                }
+            });
+        }
+
+        if (
+            typeof requestKey !== 'string' ||
+            requestKey.length === 0 ||
+            requestKey.length > 100
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'requestKey must be a non-empty string of at most 100 characters.'
+                }
+            });
+        }
+
+        const normalizedFlockId = hasFlockId ? flockId : null;
+        const normalizedNotes = notes === undefined || notes === null
+            ? null
+            : notes.trim();
+        const today = getOperationalDate();
+
+        const result = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(${requestKey}, 0)
+                ) IS NULL AS locked
+            `;
+
+            const lockedItems = await tx.$queryRaw`
+                SELECT id
+                FROM items
+                WHERE id = ${itemId}
+                FOR UPDATE
+            `;
+
+            if (lockedItems.length === 0) {
+                return {
+                    statusCode: 404,
+                    error: {
+                        code: 'NOT_FOUND',
+                        message: 'Item not found.'
+                    }
+                };
+            }
+
+            const item = await tx.item.findUnique({
+                where: { id: itemId },
+                select: {
+                    id: true,
+                    category: true,
+                    unit: true,
+                    isActive: true,
+                    expiryRequired: true
+                }
+            });
+
+            if (!item.isActive) {
+                return {
+                    statusCode: 422,
+                    error: {
+                        code: 'INVALID_STATE',
+                        message: 'Outgoing stock cannot be recorded for an inactive item.'
+                    }
+                };
+            }
+
+            if (item.category === 'feed' && normalizedFlockId === null) {
+                return {
+                    statusCode: 422,
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'flockId is required for feed items.'
+                    }
+                };
+            }
+
+            if (normalizedFlockId !== null) {
+                const flock = await tx.flock.findUnique({
+                    where: { id: normalizedFlockId },
+                    select: {
+                        id: true,
+                        isActive: true
+                    }
+                });
+
+                if (!flock) {
+                    return {
+                        statusCode: 404,
+                        error: {
+                            code: 'NOT_FOUND',
+                            message: 'Flock not found.'
+                        }
+                    };
+                }
+
+                if (!flock.isActive) {
+                    return {
+                        statusCode: 422,
+                        error: {
+                            code: 'INVALID_STATE',
+                            message: 'Outgoing stock cannot be assigned to an inactive flock.'
+                        }
+                    };
+                }
+            }
+
+            const existingMovements = await tx.stockMovement.findMany({
+                where: { requestKey },
+                orderBy: { id: 'asc' },
+                include: {
+                    batch: {
+                        select: {
+                            id: true,
+                            itemId: true
+                        }
+                    }
+                }
+            });
+
+            if (existingMovements.length > 0) {
+                const existingBatchIds = [...new Set(
+                    existingMovements.map(m => m.batchId)
+                )].sort((a, b) => a - b);
+
+                for (const batchId of existingBatchIds) {
+                    await tx.$queryRaw`
+                        SELECT id
+                        FROM batches
+                        WHERE id = ${batchId}
+                        FOR UPDATE
+                    `;
+                }
+
+                let totalExistingMilliUnits = 0n;
+                const allIdentical = existingMovements.every((m) => {
+                    totalExistingMilliUnits += decimalToMilliUnits(m.quantity);
+                    return (
+                        m.userId === userId &&
+                        m.type === 'out' &&
+                        m.batch.itemId === itemId &&
+                        m.flockId === normalizedFlockId &&
+                        m.notes === normalizedNotes
+                    );
+                });
+
+                if (!allIdentical || totalExistingMilliUnits !== requestedMilliUnits) {
+                    return {
+                        statusCode: 409,
+                        error: {
+                            code: 'IDEMPOTENCY_CONFLICT',
+                            message: 'This requestKey has already been used for a different operation.'
+                        }
+                    };
+                }
+
+                const currentBatches = await tx.batch.findMany({
+                    where: { itemId },
+                    select: {
+                        remainingQty: true,
+                        arrivalDate: true,
+                        expiryDate: true,
+                        state: true
+                    }
+                });
+
+                const stock = calculateItemStock(currentBatches, item, today);
+
+                return {
+                    statusCode: 200,
+                    data: {
+                        requestKey,
+                        itemId,
+                        type: 'out',
+                        quantity: normalizedQuantity,
+                        unit: item.unit,
+                        movements: existingMovements.map(m => ({
+                            id: m.id,
+                            batchId: m.batchId,
+                            quantity: m.quantity.toFixed(3)
+                        })),
+                        physicalQty: stock.physicalQty,
+                        usableQty: stock.usableQty,
+                        replayed: true
+                    }
+                };
+            }
+
+            const allItemBatches = await tx.batch.findMany({
+                where: { itemId },
+                select: {
+                    id: true,
+                    remainingQty: true,
+                    arrivalDate: true,
+                    expiryDate: true,
+                    state: true
+                }
+            });
+
+            const batchIdsToLock = allItemBatches
+                .map(b => b.id)
+                .sort((a, b) => a - b);
+
+            for (const batchId of batchIdsToLock) {
+                await tx.$queryRaw`
+                    SELECT id
+                    FROM batches
+                    WHERE id = ${batchId}
+                    FOR UPDATE
+                `;
+            }
+
+            const eligibleBatches = allItemBatches
+                .filter((batch) => {
+                    const remaining = decimalToMilliUnits(batch.remainingQty);
+                    if (batch.state !== 'available' || remaining <= 0n) {
+                        return false;
+                    }
+
+                    const arrivalStr = toDateString(batch.arrivalDate);
+                    if (arrivalStr > today) {
+                        return false;
+                    }
+
+                    if (batch.expiryDate) {
+                        const expiryStr = toDateString(batch.expiryDate);
+                        return expiryStr >= today;
+                    }
+
+                    return !item.expiryRequired;
+                })
+                .sort((a, b) => {
+                    const aExpiry = a.expiryDate ? toDateString(a.expiryDate) : null;
+                    const bExpiry = b.expiryDate ? toDateString(b.expiryDate) : null;
+
+                    if (aExpiry !== bExpiry) {
+                        if (aExpiry === null) return 1;
+                        if (bExpiry === null) return -1;
+                        return aExpiry < bExpiry ? -1 : 1;
+                    }
+
+                    const aArrival = toDateString(a.arrivalDate);
+                    const bArrival = toDateString(b.arrivalDate);
+                    if (aArrival !== bArrival) {
+                        return aArrival < bArrival ? -1 : 1;
+                    }
+
+                    return a.id - b.id;
+                });
+
+            let availableMilliUnits = 0n;
+            for (const batch of eligibleBatches) {
+                availableMilliUnits += decimalToMilliUnits(batch.remainingQty);
+            }
+
+            if (availableMilliUnits < requestedMilliUnits) {
+                return {
+                    statusCode: 409,
+                    error: {
+                        code: 'INSUFFICIENT_STOCK',
+                        message: 'Insufficient usable stock for FEFO allocation.'
+                    }
+                };
+            }
+
+            let remainingToAllocate = requestedMilliUnits;
+            const createdMovements = [];
+
+            // Database trigger updates Batch.remainingQty automatically on movement insert
+            for (const batch of eligibleBatches) {
+                if (remainingToAllocate <= 0n) {
+                    break;
+                }
+
+                const batchRemaining = decimalToMilliUnits(batch.remainingQty);
+                const takeMilliUnits = batchRemaining < remainingToAllocate
+                    ? batchRemaining
+                    : remainingToAllocate;
+
+                const movement = await tx.stockMovement.create({
+                    data: {
+                        batchId: batch.id,
+                        flockId: normalizedFlockId,
+                        userId,
+                        type: 'out',
+                        quantity: milliUnitsToDecimal(takeMilliUnits),
+                        notes: normalizedNotes,
+                        requestKey
+                    }
+                });
+
+                createdMovements.push({
+                    id: movement.id,
+                    batchId: batch.id,
+                    quantity: movement.quantity.toFixed(3)
+                });
+
+                remainingToAllocate -= takeMilliUnits;
+            }
+
+            const updatedBatches = await tx.batch.findMany({
+                where: { itemId },
+                select: {
+                    remainingQty: true,
+                    arrivalDate: true,
+                    expiryDate: true,
+                    state: true
+                }
+            });
+
+            const stock = calculateItemStock(updatedBatches, item, today);
+
+            return {
+                statusCode: 201,
+                data: {
+                    requestKey,
+                    itemId,
+                    type: 'out',
+                    quantity: normalizedQuantity,
+                    unit: item.unit,
+                    movements: createdMovements,
+                    physicalQty: stock.physicalQty,
+                    usableQty: stock.usableQty
+                }
+            };
+        });
+
+        if (result.error) {
+            return res.status(result.statusCode).json({
+                error: result.error
+            });
+        }
+
+        return res.status(result.statusCode).json({
+            data: result.data
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // Export stock movement controller functions
 module.exports = {
     getStockMovements,
-    recordIncomingStock
+    recordIncomingStock,
+    recordOutgoingStock
 };
