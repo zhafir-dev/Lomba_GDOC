@@ -13,5 +13,8 @@ const authMiddleware = require('../middlewares/auth.middleware');
 // GET /items
 router.get('/', authMiddleware.requireAuth, itemController.getItems);
 
+// GET /items/:id
+router.get('/:id', authMiddleware.requireAuth, itemController.getItemById);
+
 // Export item routes
 module.exports = router;
