@@ -1258,10 +1258,227 @@ const updateItem = async (req, res, next) => {
     }
 };
 
+// Handle GET /items/:id/batches
+const getItemBatches = async (req, res, next) => {
+    try {
+        // Get the item ID from the URL parameter
+        const { id } = req.params;
+
+        // Get optional filters from the query parameters
+        const { state, expiryStatus } = req.query;
+
+        // Validate the item ID
+        if (
+            !/^[1-9]\d*$/.test(id) ||
+            !Number.isSafeInteger(Number(id))
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid item ID.'
+                }
+            });
+        }
+
+        // Convert the item ID into a number
+        const itemId = Number(id);
+
+        // Available batch states
+        const validStates = [
+            'available',
+            'held'
+        ];
+
+        // Available expiry statuses
+        const validExpiryStatuses = [
+            'expired',
+            'near_expiry',
+            'normal',
+            'not_applicable'
+        ];
+
+        // Validate the state filter
+        if (
+            state !== undefined &&
+            (
+                typeof state !== 'string' ||
+                !validStates.includes(state)
+            )
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid batch state.'
+                }
+            });
+        }
+
+        // Validate the expiry status filter
+        if (
+            expiryStatus !== undefined &&
+            (
+                typeof expiryStatus !== 'string' ||
+                !validExpiryStatuses.includes(expiryStatus)
+            )
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid expiry status.'
+                }
+            });
+        }
+
+        // Find the item and check whether it exists
+        const item = await prisma.item.findUnique({
+            where: {
+                id: itemId
+            },
+            select: {
+                id: true,
+                expiryRequired: true
+            }
+        });
+
+        // Return 404 if the item does not exist
+        if (!item) {
+            return res.status(404).json({
+                error: {
+                    code: 'NOT_FOUND',
+                    message: 'Item not found.'
+                }
+            });
+        }
+
+        // Get today's date according to the Asia/Jakarta timezone
+        const dateParts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Jakarta',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(new Date());
+
+        const today =
+            `${dateParts.find(part => part.type === 'year').value}-` +
+            `${dateParts.find(part => part.type === 'month').value}-` +
+            `${dateParts.find(part => part.type === 'day').value}`;
+
+        // Convert a database date into YYYY-MM-DD format
+        const getDateKey = (date) => {
+            return date.toISOString().slice(0, 10);
+        };
+
+        // Get the current date as a UTC date key for date calculations
+        const todayDate = new Date(`${today}T00:00:00.000Z`);
+
+        // Get all batches belonging to this item
+        const batches = await prisma.batch.findMany({
+            where: {
+                itemId,
+                ...(state !== undefined ? { state } : {})
+            },
+            orderBy: {
+                id: 'asc'
+            }
+        });
+
+        // Calculate expiry information for every batch
+        const calculatedBatches = batches.map(batch => {
+            // Get the expiry date when available
+            const expiryDateKey =
+                batch.expiryDate === null
+                    ? null
+                    : getDateKey(batch.expiryDate);
+
+            // Start with no expiry status
+            let calculatedExpiryStatus;
+
+            // Batches without an expiry date
+            // are not applicable when expiry is not required
+            if (expiryDateKey === null) {
+                calculatedExpiryStatus = 'not_applicable';
+            } else {
+                // Convert expiry date into a UTC date
+                const expiryDate = new Date(
+                    `${expiryDateKey}T00:00:00.000Z`
+                );
+
+                // Calculate the difference in whole days
+                const differenceInDays = Math.round(
+                    (expiryDate.getTime() - todayDate.getTime()) /
+                    (24 * 60 * 60 * 1000)
+                );
+
+                // An expiry date before today is expired
+                if (differenceInDays < 0) {
+                    calculatedExpiryStatus = 'expired';
+                }
+                // An expiry date from today through seven days ahead
+                // is considered near expiry
+                else if (differenceInDays <= 7) {
+                    calculatedExpiryStatus = 'near_expiry';
+                }
+                // All other future expiry dates are normal
+                else {
+                    calculatedExpiryStatus = 'normal';
+                }
+            }
+
+            // Determine whether this batch currently has usable stock
+            const hasArrived =
+                getDateKey(batch.arrivalDate) <= today;
+
+            const isNotExpired =
+                batch.expiryDate === null
+                    ? !item.expiryRequired
+                    : expiryDateKey >= today;
+
+            const isUsable =
+                batch.state === 'available' &&
+                batch.remainingQty.greaterThan(0) &&
+                hasArrived &&
+                isNotExpired;
+
+            // Return the batch with calculated information
+            return {
+                id: batch.id,
+                itemId: batch.itemId,
+                batchCode: batch.batchCode,
+                initialQty: batch.initialQty.toFixed(3),
+                remainingQty: batch.remainingQty.toFixed(3),
+                arrivalDate: getDateKey(batch.arrivalDate),
+                expiryDate: expiryDateKey,
+                state: batch.state,
+                expiryStatus: calculatedExpiryStatus,
+                usableQty: isUsable
+                    ? batch.remainingQty.toFixed(3)
+                    : '0.000'
+            };
+        });
+
+        // Apply the expiry status filter after calculating statuses
+        const filteredBatches = expiryStatus === undefined
+            ? calculatedBatches
+            : calculatedBatches.filter(
+                batch => batch.expiryStatus === expiryStatus
+            );
+
+        // Return the batches
+        return res.status(200).json({
+            data: filteredBatches
+        });
+
+    } catch (error) {
+        // Pass unexpected errors to Express error handling
+        next(error);
+    }
+};
+
 // Export item controller
 module.exports = {
     getItems,
     getItemById,
     createItem,
-    updateItem
+    updateItem,
+    getItemBatches
 };

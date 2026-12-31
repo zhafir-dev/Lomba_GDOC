@@ -13,6 +13,9 @@ const authMiddleware = require('../middlewares/auth.middleware');
 // GET /items
 router.get('/', authMiddleware.requireAuth, itemController.getItems);
 
+// Get all batches belonging to a specific item
+router.get('/:id/batches', authMiddleware.requireAuth, itemController.getItemBatches);
+
 // GET /items/:id
 router.get('/:id', authMiddleware.requireAuth, itemController.getItemById);
 
