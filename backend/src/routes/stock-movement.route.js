@@ -16,4 +16,7 @@ router.post('/in', authMiddleware.requireAuth, stockMovementController.recordInc
 // POST /stock-movements/out
 router.post('/out', authMiddleware.requireAuth, stockMovementController.recordOutgoingStock);
 
+// POST /stock-movements/adjust
+router.post('/adjust', authMiddleware.requireAuth, authMiddleware.requireOwner, stockMovementController.recordStockAdjustment);
+
 module.exports = router;

@@ -1312,9 +1312,316 @@ const recordOutgoingStock = async (req, res, next) => {
     }
 };
 
+// Handle POST /stock-movements/adjust
+const recordStockAdjustment = async (req, res, next) => {
+    try {
+        const userId = req.session.userId;
+
+        if (
+            !req.body ||
+            typeof req.body !== 'object' ||
+            Array.isArray(req.body)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid request body.'
+                }
+            });
+        }
+
+        const allowedFields = [
+            'batchId',
+            'type',
+            'quantity',
+            'notes',
+            'requestKey'
+        ];
+
+        const unknownFields = Object.keys(req.body).filter(
+            field => !allowedFields.includes(field)
+        );
+
+        if (unknownFields.length > 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Unknown field in request body.'
+                }
+            });
+        }
+
+        const {
+            batchId,
+            type,
+            quantity,
+            notes,
+            requestKey
+        } = req.body;
+
+        if (!Number.isSafeInteger(batchId) || batchId <= 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'batchId must be a positive integer.'
+                }
+            });
+        }
+
+        const allowedAdjustTypes = ['adjust_in', 'adjust_out', 'disposal'];
+        if (typeof type !== 'string' || !allowedAdjustTypes.includes(type)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'type must be one of adjust_in, adjust_out, or disposal.'
+                }
+            });
+        }
+
+        if (
+            typeof quantity !== 'string' ||
+            !/^(0|[1-9]\d{0,10})(\.\d{1,3})?$/.test(quantity)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'quantity must be a positive decimal string with at most 3 decimal places.'
+                }
+            });
+        }
+
+        const quantityMilliUnits = decimalToMilliUnits(quantity);
+        if (quantityMilliUnits <= 0n) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'quantity must be greater than zero.'
+                }
+            });
+        }
+
+        const normalizedQuantity = milliUnitsToDecimal(quantityMilliUnits);
+
+        if (typeof notes !== 'string' || notes.trim().length === 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'notes is required and must be a non-empty string.'
+                }
+            });
+        }
+
+        if (
+            typeof requestKey !== 'string' ||
+            requestKey.length === 0 ||
+            requestKey.length > 100
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'requestKey must be a non-empty string of at most 100 characters.'
+                }
+            });
+        }
+
+        const normalizedNotes = notes.trim();
+        const today = getOperationalDate();
+
+        const result = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(${requestKey}, 0)
+                ) IS NULL AS locked
+            `;
+
+            const targetBatchLookup = await tx.batch.findUnique({
+                where: { id: batchId },
+                select: {
+                    id: true,
+                    itemId: true
+                }
+            });
+
+            if (!targetBatchLookup) {
+                return {
+                    statusCode: 404,
+                    error: {
+                        code: 'NOT_FOUND',
+                        message: 'Batch not found.'
+                    }
+                };
+            }
+
+            await tx.$queryRaw`
+                SELECT id
+                FROM items
+                WHERE id = ${targetBatchLookup.itemId}
+                FOR UPDATE
+            `;
+
+            await tx.$queryRaw`
+                SELECT id
+                FROM batches
+                WHERE id = ${batchId}
+                FOR UPDATE
+            `;
+
+            const batch = await tx.batch.findUnique({
+                where: { id: batchId },
+                include: {
+                    item: {
+                        select: {
+                            id: true,
+                            unit: true,
+                            isActive: true,
+                            expiryRequired: true
+                        }
+                    }
+                }
+            });
+
+            const existingMovements = await tx.stockMovement.findMany({
+                where: { requestKey },
+                orderBy: { id: 'asc' }
+            });
+
+            if (existingMovements.length > 0) {
+                const existingMovement = existingMovements.length === 1
+                    ? existingMovements[0]
+                    : null;
+
+                const isIdentical =
+                    existingMovement !== null &&
+                    existingMovement.userId === userId &&
+                    existingMovement.type === type &&
+                    existingMovement.batchId === batchId &&
+                    existingMovement.flockId === null &&
+                    existingMovement.quantity.toFixed(3) === normalizedQuantity &&
+                    existingMovement.notes === normalizedNotes;
+
+                if (!isIdentical) {
+                    return {
+                        statusCode: 409,
+                        error: {
+                            code: 'IDEMPOTENCY_CONFLICT',
+                            message: 'This requestKey has already been used for a different operation.'
+                        }
+                    };
+                }
+
+                const currentBatches = await tx.batch.findMany({
+                    where: { itemId: batch.itemId },
+                    select: {
+                        remainingQty: true,
+                        arrivalDate: true,
+                        expiryDate: true,
+                        state: true
+                    }
+                });
+
+                const stock = calculateItemStock(currentBatches, batch.item, today);
+
+                return {
+                    statusCode: 200,
+                    data: {
+                        requestKey,
+                        itemId: batch.itemId,
+                        type,
+                        quantity: normalizedQuantity,
+                        unit: batch.item.unit,
+                        movements: [
+                            {
+                                id: existingMovement.id,
+                                batchId: existingMovement.batchId,
+                                quantity: existingMovement.quantity.toFixed(3)
+                            }
+                        ],
+                        physicalQty: stock.physicalQty,
+                        usableQty: stock.usableQty,
+                        replayed: true
+                    }
+                };
+            }
+
+            const currentRemainingMilliUnits = decimalToMilliUnits(batch.remainingQty);
+            const deltaMilliUnits = type === 'adjust_in'
+                ? quantityMilliUnits
+                : -quantityMilliUnits;
+
+            if (currentRemainingMilliUnits + deltaMilliUnits < 0n) {
+                return {
+                    statusCode: 409,
+                    error: {
+                        code: 'INSUFFICIENT_STOCK',
+                        message: 'Adjustment exceeds available batch quantity.'
+                    }
+                };
+            }
+
+            // Database trigger updates Batch.remainingQty automatically upon movement insert
+            const movement = await tx.stockMovement.create({
+                data: {
+                    batchId: batch.id,
+                    flockId: null,
+                    userId,
+                    type,
+                    quantity: normalizedQuantity,
+                    notes: normalizedNotes,
+                    requestKey
+                }
+            });
+
+            const updatedBatches = await tx.batch.findMany({
+                where: { itemId: batch.itemId },
+                select: {
+                    remainingQty: true,
+                    arrivalDate: true,
+                    expiryDate: true,
+                    state: true
+                }
+            });
+
+            const stock = calculateItemStock(updatedBatches, batch.item, today);
+
+            return {
+                statusCode: 201,
+                data: {
+                    requestKey,
+                    itemId: batch.itemId,
+                    type,
+                    quantity: normalizedQuantity,
+                    unit: batch.item.unit,
+                    movements: [
+                        {
+                            id: movement.id,
+                            batchId: movement.batchId,
+                            quantity: movement.quantity.toFixed(3)
+                        }
+                    ],
+                    physicalQty: stock.physicalQty,
+                    usableQty: stock.usableQty
+                }
+            };
+        });
+
+        if (result.error) {
+            return res.status(result.statusCode).json({
+                error: result.error
+            });
+        }
+
+        return res.status(result.statusCode).json({
+            data: result.data
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // Export stock movement controller functions
 module.exports = {
     getStockMovements,
     recordIncomingStock,
-    recordOutgoingStock
+    recordOutgoingStock,
+    recordStockAdjustment
 };
