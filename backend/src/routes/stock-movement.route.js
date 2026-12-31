@@ -1,4 +1,3 @@
-
 const express = require('express');
 const router = express.Router();
 
@@ -10,5 +9,8 @@ const stockMovementController = require('../controllers/stock-movement.controlle
 
 // GET /stock-movements
 router.get('/', authMiddleware.requireAuth, stockMovementController.getStockMovements);
+
+// POST /stock-movements/in
+router.post('/in', authMiddleware.requireAuth, stockMovementController.recordIncomingStock);
 
 module.exports = router;
