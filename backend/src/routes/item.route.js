@@ -16,5 +16,8 @@ router.get('/', authMiddleware.requireAuth, itemController.getItems);
 // GET /items/:id
 router.get('/:id', authMiddleware.requireAuth, itemController.getItemById);
 
+// POST /items
+router.post('/', authMiddleware.requireAuth, authMiddleware.requireOwner, itemController.createItem);
+
 // Export item routes
 module.exports = router;
