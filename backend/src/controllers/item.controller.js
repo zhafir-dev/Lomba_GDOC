@@ -739,9 +739,529 @@ const createItem = async (req, res, next) => {
     }
 };
 
+// Handle PATCH /items/:id
+const updateItem = async (req, res, next) => {
+    try {
+        // Get the item ID from the URL parameter
+        const { id } = req.params;
+
+        // Validate the item ID
+        if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid item ID.'
+                }
+            });
+        }
+
+        const itemId = Number(id);
+
+        // Make sure the request body is a valid JSON object
+        if (
+            !req.body ||
+            typeof req.body !== 'object' ||
+            Array.isArray(req.body)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Request body must be a JSON object.'
+                }
+            });
+        }
+
+        // List all fields allowed by this endpoint
+        const allowedFields = [
+            'name',
+            'category',
+            'unit',
+            'supplierId',
+            'minStockAlert',
+            'pricePerUnit',
+            'leadTimeDays',
+            'expiryRequired',
+            'isActive'
+        ];
+
+        // Reject fields that are not part of the API contract
+        const unknownFields = Object.keys(req.body).filter(
+            field => !allowedFields.includes(field)
+        );
+
+        if (unknownFields.length > 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: `Unknown fields: ${unknownFields.join(', ')}.`
+                }
+            });
+        }
+
+        // Reject an empty request body
+        if (Object.keys(req.body).length === 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'At least one field must be provided.'
+                }
+            });
+        }
+
+        // Find the existing item and its related records
+        const existingItem = await prisma.item.findUnique({
+            where: {
+                id: itemId
+            },
+            include: {
+                batches: {
+                    select: {
+                        id: true,
+                        remainingQty: true,
+                        expiryDate: true,
+                        arrivalDate: true,
+                        state: true,
+                        movements: {
+                            select: {
+                                id: true
+                            }
+                        }
+                    }
+                },
+                feedRules: {
+                    select: {
+                        id: true
+                    }
+                }
+            }
+        });
+
+        // Return 404 if the item does not exist
+        if (!existingItem) {
+            return res.status(404).json({
+                error: {
+                    code: 'NOT_FOUND',
+                    message: 'Item not found.'
+                }
+            });
+        }
+
+        // Get the submitted fields
+        const {
+            name,
+            category,
+            unit,
+            supplierId,
+            minStockAlert,
+            pricePerUnit,
+            leadTimeDays,
+            expiryRequired,
+            isActive
+        } = req.body;
+
+        // Prepare the update data
+        const updateData = {};
+
+        // Validate and prepare the item name
+        if (name !== undefined) {
+            if (
+                typeof name !== 'string' ||
+                !name.trim() ||
+                name.trim().length > 150
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'Name is required and must not exceed 150 characters.'
+                    }
+                });
+            }
+
+            updateData.name = name.trim();
+        }
+
+        // Available item categories
+        const validCategories = [
+            'feed',
+            'vitamin',
+            'medication',
+            'disinfectant',
+            'equipment'
+        ];
+
+        // Validate the category
+        if (category !== undefined) {
+            if (
+                typeof category !== 'string' ||
+                !validCategories.includes(category)
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'Invalid item category.'
+                    }
+                });
+            }
+
+            updateData.category = category;
+        }
+
+        // Validate the unit
+        if (unit !== undefined) {
+            if (
+                typeof unit !== 'string' ||
+                !unit.trim() ||
+                unit.trim().length > 20
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'Unit is required and must not exceed 20 characters.'
+                    }
+                });
+            }
+
+            updateData.unit = unit.trim();
+        }
+
+        // Determine the final category and unit after the update
+        const finalCategory = updateData.category ?? existingItem.category;
+        const finalUnit = updateData.unit ?? existingItem.unit;
+
+        // Feed items must always use kilograms
+        if (
+            finalCategory === 'feed' &&
+            finalUnit.toLowerCase() !== 'kg'
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Feed items must use kg as their unit.'
+                }
+            });
+        }
+
+        // Check whether the item has batches, movements, or feed rules
+        const hasBatchHistory = existingItem.batches.length > 0;
+
+        const hasMovementHistory = existingItem.batches.some(
+            batch => batch.movements.length > 0
+        );
+
+        const hasFeedRules = existingItem.feedRules.length > 0;
+
+        // Check whether category or unit is actually changing
+        const categoryChanged = finalCategory !== existingItem.category;
+        const unitChanged = finalUnit !== existingItem.unit;
+
+        // Do not change category or unit when history or feed rules exist
+        if (
+            (categoryChanged || unitChanged) &&
+            (hasBatchHistory || hasMovementHistory || hasFeedRules)
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_STATE',
+                    message: 'Category and unit cannot be changed because this item already has batches, stock movements, or feed rules.'
+                }
+            });
+        }
+
+        // Validate the supplier ID
+        if (supplierId !== undefined) {
+            if (
+                supplierId !== null &&
+                (
+                    !Number.isSafeInteger(supplierId) ||
+                    supplierId <= 0
+                )
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'supplierId must be a positive integer or null.'
+                    }
+                });
+            }
+
+            // Only check supplier eligibility when assigning a different supplier
+            if (
+                supplierId !== null &&
+                supplierId !== existingItem.supplierId
+            ) {
+                const supplier = await prisma.supplier.findUnique({
+                    where: {
+                        id: supplierId
+                    },
+                    select: {
+                        id: true,
+                        isActive: true
+                    }
+                });
+
+                // Reject suppliers that do not exist
+                if (!supplier) {
+                    return res.status(404).json({
+                        error: {
+                            code: 'NOT_FOUND',
+                            message: 'Supplier not found.'
+                        }
+                    });
+                }
+
+                // Reject inactive suppliers
+                if (!supplier.isActive) {
+                    return res.status(400).json({
+                        error: {
+                            code: 'INVALID_INPUT',
+                            message: 'Cannot assign an inactive supplier.'
+                        }
+                    });
+                }
+            }
+
+            updateData.supplierId = supplierId;
+        }
+
+        // Validate the minimum stock alert
+        if (minStockAlert !== undefined) {
+            if (
+                typeof minStockAlert !== 'string' ||
+                !/^\d{1,11}(\.\d{1,3})?$/.test(minStockAlert)
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'minStockAlert must be a nonnegative decimal with up to 3 decimal places.'
+                    }
+                });
+            }
+
+            updateData.minStockAlert = minStockAlert;
+        }
+
+        // Validate the price per unit
+        if (pricePerUnit !== undefined) {
+            if (
+                pricePerUnit !== null &&
+                (
+                    typeof pricePerUnit !== 'string' ||
+                    !/^\d{1,16}(\.\d{1,2})?$/.test(pricePerUnit)
+                )
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'pricePerUnit must be null or a nonnegative decimal with up to 2 decimal places.'
+                    }
+                });
+            }
+
+            updateData.pricePerUnit = pricePerUnit;
+        }
+
+        // Validate the lead time
+        if (leadTimeDays !== undefined) {
+            if (
+                leadTimeDays !== null &&
+                (
+                    !Number.isInteger(leadTimeDays) ||
+                    leadTimeDays < 0 ||
+                    leadTimeDays > 30
+                )
+            ) {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'leadTimeDays must be an integer between 0 and 30, or null.'
+                    }
+                });
+            }
+
+            updateData.leadTimeDays = leadTimeDays;
+        }
+
+        // Validate the expiry requirement
+        if (expiryRequired !== undefined) {
+            if (typeof expiryRequired !== 'boolean') {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'expiryRequired must be true or false.'
+                    }
+                });
+            }
+
+            // Check whether expiry tracking is being enabled
+            if (expiryRequired && !existingItem.expiryRequired) {
+                // Find batches that still have stock but no expiry date
+                const conflictingBatch = existingItem.batches.find(
+                    batch =>
+                        batch.remainingQty.greaterThan(0) &&
+                        batch.expiryDate === null
+                );
+
+                // Reject enabling expiry tracking when conflicting batches exist
+                if (conflictingBatch) {
+                    return res.status(400).json({
+                        error: {
+                            code: 'INVALID_STATE',
+                            message: 'Cannot enable expiryRequired because a batch with remaining stock has no expiry date.'
+                        }
+                    });
+                }
+            }
+
+            updateData.expiryRequired = expiryRequired;
+        }
+
+        // Validate the active status
+        if (isActive !== undefined) {
+            if (typeof isActive !== 'boolean') {
+                return res.status(400).json({
+                    error: {
+                        code: 'INVALID_INPUT',
+                        message: 'isActive must be true or false.'
+                    }
+                });
+            }
+
+            updateData.isActive = isActive;
+        }
+
+        // Update the item in the database
+        const updatedItem = await prisma.item.update({
+            where: {
+                id: itemId
+            },
+            data: updateData,
+            include: {
+                supplier: {
+                    select: {
+                        id: true,
+                        name: true,
+                        contact: true,
+                        address: true,
+                        isActive: true
+                    }
+                },
+                batches: {
+                    where: {
+                        remainingQty: {
+                            gt: 0
+                        }
+                    },
+                    select: {
+                        remainingQty: true,
+                        arrivalDate: true,
+                        expiryDate: true,
+                        state: true
+                    }
+                }
+            }
+        });
+
+        // Get today's date according to the Asia/Jakarta timezone
+        const dateParts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Jakarta',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(new Date());
+
+        const today = `${dateParts.find(part => part.type === 'year').value}-${dateParts.find(part => part.type === 'month').value}-${dateParts.find(part => part.type === 'day').value}`;
+
+        // Convert a database date into YYYY-MM-DD format
+        const getDateKey = (date) => {
+            return date.toISOString().slice(0, 10);
+        };
+
+        // Convert a Decimal quantity into an exact integer
+        const toMilliUnits = (quantity) => {
+            return BigInt(quantity.toFixed(3).replace('.', ''));
+        };
+
+        // Convert an integer quantity back into a decimal string
+        const formatQuantity = (quantity) => {
+            const whole = quantity / 1000n;
+            const fraction = (quantity % 1000n).toString().padStart(3, '0');
+
+            return `${whole}.${fraction}`;
+        };
+
+        // Start all stock balances at zero
+        let physicalQty = 0n;
+        let usableQty = 0n;
+
+        // Calculate the stock balances using the updated item
+        for (const batch of updatedItem.batches) {
+            const batchQty = toMilliUnits(batch.remainingQty);
+
+            // Add positive batch stock to physical stock
+            physicalQty += batchQty;
+
+            // Check whether the batch has arrived
+            const hasArrived = getDateKey(batch.arrivalDate) <= today;
+
+            // Check whether the batch has not expired
+            const isNotExpired =
+                batch.expiryDate === null
+                    ? !updatedItem.expiryRequired
+                    : getDateKey(batch.expiryDate) >= today;
+
+            // Check whether the batch can be used
+            const isUsable =
+                batch.state === 'available' &&
+                hasArrived &&
+                isNotExpired;
+
+            // Add usable stock
+            if (isUsable) {
+                usableQty += batchQty;
+            }
+        }
+
+        // Calculate blocked stock
+        const blockedQty = physicalQty - usableQty;
+
+        // Calculate the low stock status
+        const lowStock =
+            updatedItem.isActive &&
+            usableQty <= toMilliUnits(updatedItem.minStockAlert);
+
+        // Return the updated item and its calculated stock balances
+        return res.status(200).json({
+            data: {
+                id: updatedItem.id,
+                supplierId: updatedItem.supplierId,
+                name: updatedItem.name,
+                category: updatedItem.category,
+                unit: updatedItem.unit,
+                minStockAlert: updatedItem.minStockAlert.toFixed(3),
+                pricePerUnit: updatedItem.pricePerUnit
+                    ? updatedItem.pricePerUnit.toFixed(2)
+                    : null,
+                leadTimeDays: updatedItem.leadTimeDays,
+                expiryRequired: updatedItem.expiryRequired,
+                isActive: updatedItem.isActive,
+                supplier: updatedItem.supplier,
+                physicalQty: formatQuantity(physicalQty),
+                usableQty: formatQuantity(usableQty),
+                blockedQty: formatQuantity(blockedQty),
+                lowStock
+            }
+        });
+
+    } catch (error) {
+        // Pass unexpected errors to Express error handling
+        next(error);
+    }
+};
+
 // Export item controller
 module.exports = {
     getItems,
     getItemById,
-    createItem
+    createItem,
+    updateItem
 };
