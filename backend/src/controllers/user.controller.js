@@ -126,7 +126,6 @@ const createUser = async (req, res, next) => {
 };
 
 // Handle GET /users
-// Handle GET /users
 const getUsers = async (req, res, next) => {
     try {
         // Get query parameters from the request URL
@@ -248,8 +247,161 @@ const getUsers = async (req, res, next) => {
     }
 };
 
+
+// Handle PATCH /users/:id
+const updateUser = async (req, res, next) => {
+    try {
+        // Get the user ID from the URL
+        const userId = req.params.id;
+
+        // Validate the user ID
+        if (!/^[1-9]\d*$/.test(userId)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'User ID must be a positive integer.'
+                }
+            });
+        }
+
+        // Get the request body
+        const body = req.body;
+
+        // Validate the request body
+        if (
+            !body ||
+            typeof body !== 'object' ||
+            Array.isArray(body) ||
+            Object.keys(body).length === 0
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'A valid update request body is required.'
+                }
+            });
+        }
+
+        // Allow only name and isActive fields
+        const allowedFields = ['name', 'isActive'];
+        const providedFields = Object.keys(body);
+
+        if (providedFields.some(field => !allowedFields.includes(field))) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Only name and isActive can be updated.'
+                }
+            });
+        }
+
+        // Validate name if provided
+        if (
+            Object.hasOwn(body, 'name') &&
+            (typeof body.name !== 'string' || !body.name.trim())
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Name must be a non-empty string.'
+                }
+            });
+        }
+
+        // Validate isActive if provided
+        if (
+            Object.hasOwn(body, 'isActive') &&
+            typeof body.isActive !== 'boolean'
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'isActive must be a boolean.'
+                }
+            });
+        }
+
+        // Find the target user
+        const existingUser = await prisma.user.findUnique({
+            where: {
+                id: Number(userId)
+            }
+        });
+
+        // Check whether the user exists
+        if (!existingUser) {
+            return res.status(404).json({
+                error: {
+                    code: 'NOT_FOUND',
+                    message: 'User not found.'
+                }
+            });
+        }
+
+        // Only staff accounts can be updated
+        if (existingUser.role !== 'staff') {
+            return res.status(403).json({
+                error: {
+                    code: 'FORBIDDEN_ROLE',
+                    message: 'Owner accounts cannot be updated through this endpoint.'
+                }
+            });
+        }
+
+        // Prepare the fields to update
+        const updateData = {};
+
+        if (Object.hasOwn(body, 'name')) {
+            updateData.name = body.name.trim();
+        }
+
+        if (Object.hasOwn(body, 'isActive')) {
+            updateData.isActive = body.isActive;
+        }
+
+        // Update the staff account
+        const updatedUser = await prisma.user.update({
+            where: {
+                id: Number(userId)
+            },
+            data: updateData,
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                isActive: true,
+                createdAt: true
+            }
+        });
+
+        // Return the updated user
+        return res.status(200).json({
+            data: {
+                user: updatedUser
+            }
+        });
+
+    } catch (error) {
+        // Handle cases where the user disappears before the update
+        if (error.code === 'P2025') {
+            return res.status(404).json({
+                error: {
+                    code: 'NOT_FOUND',
+                    message: 'User not found.'
+                }
+            });
+        }
+
+        // Pass unexpected errors to Express error handling
+        next(error);
+    }
+};
+
+
 // Export user controller
 module.exports = {
     createUser,
-    getUsers
+    getUsers,
+    updateUser
 };

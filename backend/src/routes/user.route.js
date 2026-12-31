@@ -1,4 +1,3 @@
-
 // Import Express
 const express = require('express');
 
@@ -16,6 +15,9 @@ router.post('/', authMiddleware.requireAuth, authMiddleware.requireOwner, userCo
 
 // GET /users
 router.get('/', authMiddleware.requireAuth, authMiddleware.requireOwner, userController.getUsers);
+
+// PATCH /users/:id
+router.patch('/:id', authMiddleware.requireAuth, authMiddleware.requireOwner, userController.updateUser);
 
 // Export router
 module.exports = router;
