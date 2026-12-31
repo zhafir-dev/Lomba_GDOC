@@ -1,4 +1,3 @@
-
 // Import Prisma database connection
 const prisma = require('../lib/prisma');
 
@@ -9,7 +8,7 @@ const bcrypt = require('bcryptjs');
 const createUser = async (req, res, next) => {
     try {
         // Get user information from the request body
-        const { name, email, password, role } = req.body;
+        const { name, email, password, role } = req.body || {};
 
         // Validate required input types and values
         if (
@@ -126,7 +125,131 @@ const createUser = async (req, res, next) => {
     }
 };
 
+// Handle GET /users
+// Handle GET /users
+const getUsers = async (req, res, next) => {
+    try {
+        // Get query parameters from the request URL
+        const { role, isActive, q, page = '1', limit = '20' } = req.query;
+
+        // Validate pagination parameters
+        if (
+            !/^[1-9]\d*$/.test(page) ||
+            !/^[1-9]\d*$/.test(limit) ||
+            Number(limit) > 100
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid page or limit. Limit must be between 1 and 100.'
+                }
+            });
+        }
+
+        // Convert pagination parameters into numbers
+        const pageNumber = Number(page);
+        const limitNumber = Number(limit);
+
+        // Validate role filter
+        if (role !== undefined && !['owner', 'staff'].includes(role)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Role must be owner or staff.'
+                }
+            });
+        }
+
+        // Validate active status filter
+        if (
+            isActive !== undefined &&
+            isActive !== 'true' &&
+            isActive !== 'false'
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'isActive must be true or false.'
+                }
+            });
+        }
+
+        // Prepare database filters
+        const where = {};
+
+        // Apply role filter
+        if (role) {
+            where.role = role;
+        }
+
+        // Apply active status filter
+        if (isActive !== undefined) {
+            where.isActive = isActive === 'true';
+        }
+
+        // Apply search filter
+        if (q && q.trim()) {
+            where.OR = [
+                {
+                    name: {
+                        contains: q.trim(),
+                        mode: 'insensitive'
+                    }
+                },
+                {
+                    email: {
+                        contains: q.trim(),
+                        mode: 'insensitive'
+                    }
+                }
+            ];
+        }
+
+        // Calculate how many records to skip
+        const skip = (pageNumber - 1) * limitNumber;
+
+        // Get users and total matching records
+        const [users, total] = await Promise.all([
+            prisma.user.findMany({
+                where,
+                skip,
+                take: limitNumber,
+                orderBy: {
+                    id: 'asc'
+                },
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                    isActive: true,
+                    createdAt: true
+                }
+            }),
+
+            prisma.user.count({
+                where
+            })
+        ]);
+
+        // Return users and pagination metadata
+        return res.status(200).json({
+            data: users,
+            meta: {
+                page: pageNumber,
+                limit: limitNumber,
+                total
+            }
+        });
+
+    } catch (error) {
+        // Pass unexpected errors to Express error handling
+        next(error);
+    }
+};
+
 // Export user controller
 module.exports = {
-    createUser
+    createUser,
+    getUsers
 };

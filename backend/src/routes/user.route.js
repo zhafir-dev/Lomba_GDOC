@@ -14,5 +14,8 @@ const authMiddleware = require('../middlewares/auth.middleware');
 // POST /users
 router.post('/', authMiddleware.requireAuth, authMiddleware.requireOwner, userController.createUser);
 
+// GET /users
+router.get('/', authMiddleware.requireAuth, authMiddleware.requireOwner, userController.getUsers);
+
 // Export router
 module.exports = router;
