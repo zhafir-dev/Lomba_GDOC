@@ -10,7 +10,7 @@ const MemoryStore = require('memorystore')(session);
 
 // Import authentication routes
 const authRoutes = require('./routes/auth.route');
-
+const userRoutes = require('./routes/user.route');
 // Create an Express application
 const app = express();
 
@@ -46,6 +46,7 @@ app.use(
 
 // Routes
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/users', userRoutes);
 
 // Export the Express application
 module.exports = app;
