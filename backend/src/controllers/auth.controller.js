@@ -160,7 +160,6 @@ const logout = (req, res, next) => {
     });
 };
 
-
 // Export login controller
 module.exports = {
     login,

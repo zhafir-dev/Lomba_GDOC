@@ -15,7 +15,7 @@ const itemRoutes = require('./routes/item.route');
 const batchRoutes = require('./routes/batch.route');
 const stockMovementRoutes = require('./routes/stock-movement.route');
 const flockRoutes = require('./routes/flock.route');
-const { flock } = require('./lib/prisma');
+const healthRoutes = require('./routes/health.route');
 
 // Create an Express application
 const app = express();
@@ -51,6 +51,7 @@ app.use(
 );
 
 // Routes
+app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/users', userRoutes);
 app.use('/api/v1/items', itemRoutes);

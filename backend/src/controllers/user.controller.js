@@ -247,7 +247,6 @@ const getUsers = async (req, res, next) => {
     }
 };
 
-
 // Handle PATCH /users/:id
 const updateUser = async (req, res, next) => {
     try {
