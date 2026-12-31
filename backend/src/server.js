@@ -5,7 +5,7 @@ require('dotenv/config');
 const app = require('./app');
 
 // Get port from environment variables
-const PORT = process.env.PORT || 3433;
+const PORT = process.env.PORT || 3001;
 
 // Start the server
 app.listen(PORT, () => {

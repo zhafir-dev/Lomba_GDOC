@@ -1,0 +1,197 @@
+// Import Prisma database connection
+const prisma = require('../lib/prisma');
+
+const VALID_BREED_TYPES = ['broiler', 'layer'];
+
+// Convert a Date into YYYY-MM-DD format
+const toDateString = (date) => {
+    return date.toISOString().slice(0, 10);
+};
+
+// Validate YYYY-MM-DD format and calendar validity
+const isValidDate = (date) => {
+    if (
+        typeof date !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    ) {
+        return false;
+    }
+
+    const parsedDate = new Date(`${date}T00:00:00.000Z`);
+
+    return !Number.isNaN(parsedDate.getTime()) &&
+        toDateString(parsedDate) === date;
+};
+
+// Get today's operational date in Asia/Jakarta
+const getOperationalDate = () => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Jakarta',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(new Date());
+
+    const values = {};
+
+    for (const part of parts) {
+        values[part.type] = part.value;
+    }
+
+    return `${values.year}-${values.month}-${values.day}`;
+};
+
+// Calculate age in days from hatchDate to operational date (UTC day math)
+const calculateAgeDays = (hatchDateStr, todayStr) => {
+    const hatchMs = new Date(`${hatchDateStr}T00:00:00.000Z`).getTime();
+    const todayMs = new Date(`${todayStr}T00:00:00.000Z`).getTime();
+    const msPerDay = 24 * 60 * 60 * 1000;
+
+    return Math.max(0, Math.floor((todayMs - hatchMs) / msPerDay));
+};
+
+// Format a Flock DB record into the contract DTO
+const formatFlockDto = (flock, todayStr) => {
+    const hatchDateStr = toDateString(flock.hatchDate);
+
+    return {
+        id: flock.id,
+        name: flock.name,
+        breedType: flock.breedType,
+        population: flock.population,
+        hatchDate: hatchDateStr,
+        isActive: flock.isActive,
+        ageDays: calculateAgeDays(hatchDateStr, todayStr)
+    };
+};
+
+// Check whether a value is a non-negative safe integer
+const isNonNegativeInt = (val) => {
+    return typeof val === 'number' && Number.isSafeInteger(val) && val >= 0;
+};
+
+// Check whether a string param is a positive safe integer
+const isPositiveIntString = (val) => {
+    return typeof val === 'string' && /^[1-9]\d*$/.test(val) && Number.isSafeInteger(Number(val));
+};
+
+// GET /flocks
+const getFlocks = async (req, res, next) => {
+    try {
+        const {
+            breedType,
+            isActive,
+            q,
+            page = '1',
+            limit = '20'
+        } = req.query;
+
+        if (
+            typeof page !== 'string' ||
+            typeof limit !== 'string' ||
+            !/^[1-9]\d*$/.test(page) ||
+            !/^[1-9]\d*$/.test(limit) ||
+            !Number.isSafeInteger(Number(page)) ||
+            !Number.isSafeInteger(Number(limit)) ||
+            Number(limit) > 100
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid page or limit. Limit must be between 1 and 100.'
+                }
+            });
+        }
+
+        if (
+            breedType !== undefined &&
+            (typeof breedType !== 'string' || !VALID_BREED_TYPES.includes(breedType))
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'breedType must be broiler or layer.'
+                }
+            });
+        }
+
+        if (
+            isActive !== undefined &&
+            isActive !== 'true' &&
+            isActive !== 'false'
+        ) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'isActive must be true or false.'
+                }
+            });
+        }
+
+        if (q !== undefined && typeof q !== 'string') {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'q must be a string.'
+                }
+            });
+        }
+
+        const pageNumber = Number(page);
+        const limitNumber = Number(limit);
+        const skip = (pageNumber - 1) * limitNumber;
+
+        if (!Number.isSafeInteger(skip)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Pagination values are too large.'
+                }
+            });
+        }
+
+        const where = {};
+
+        if (breedType !== undefined) {
+            where.breedType = breedType;
+        }
+
+        if (isActive !== undefined) {
+            where.isActive = isActive === 'true';
+        }
+
+        if (q !== undefined && q.trim().length > 0) {
+            where.name = {
+                contains: q.trim(),
+                mode: 'insensitive'
+            };
+        }
+
+        const [flocks, total] = await Promise.all([
+            prisma.flock.findMany({
+                where,
+                orderBy: { id: 'asc' },
+                skip,
+                take: limitNumber
+            }),
+            prisma.flock.count({ where })
+        ]);
+
+        const today = getOperationalDate();
+
+        return res.status(200).json({
+            data: flocks.map((flock) => formatFlockDto(flock, today)),
+            meta: {
+                page: pageNumber,
+                limit: limitNumber,
+                total
+            }
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+module.exports = {
+    getFlocks
+};
