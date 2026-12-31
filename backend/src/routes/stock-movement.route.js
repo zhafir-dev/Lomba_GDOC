@@ -1,0 +1,14 @@
+
+const express = require('express');
+const router = express.Router();
+
+// Import authentication middleware
+const authMiddleware = require('../middlewares/auth.middleware');
+
+// Import stock movement controller
+const stockMovementController = require('../controllers/stock-movement.controller');
+
+// GET /stock-movements
+router.get('/', authMiddleware.requireAuth, stockMovementController.getStockMovements);
+
+module.exports = router;
