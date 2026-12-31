@@ -11,7 +11,10 @@ const router = express.Router();
 // Import authentication controller
 const authController = require('../controllers/auth.controller');
 
-// Configure login rate limiting
+// Import authentication middleware
+const authMiddleware = require('../middlewares/auth.middleware');
+
+// Configure login rate limiting (for some reason, ini ditaruh langsung di routes nya, idk why but harusnya di folder middlewares ga sih?)
 const loginLimiter = rateLimit({
     // Time window: 15 minutes
     windowMs: 15 * 60 * 1000,
@@ -41,6 +44,9 @@ const loginLimiter = rateLimit({
 
 // POST /auth/login
 router.post('/login', loginLimiter, authController.login);
+
+// GET /auth/me
+router.get('/me', authMiddleware.requireAuth, authController.getMe);
 
 // Export router
 module.exports = router;

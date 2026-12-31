@@ -20,7 +20,7 @@ app.use(express.json());
 // Configure session middleware
 app.use(
     session({
-        // Secret used to sign the session cookie
+        // Secret used to sign the session cookie (ini line yang ngebuat middleware/system kita pake system cookie dan bukan bearer token)
         secret: process.env.SESSION_SECRET,
 
         // Use MemoryStore to store sessions temporarily
