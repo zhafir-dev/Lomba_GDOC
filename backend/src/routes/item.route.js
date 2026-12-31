@@ -1,0 +1,17 @@
+// Import Express
+const express = require('express');
+
+// Create an Express router
+const router = express.Router();
+
+// Import item controller
+const itemController = require('../controllers/item.controller');
+
+// Import authentication middleware
+const authMiddleware = require('../middlewares/auth.middleware');
+
+// GET /items
+router.get('/', authMiddleware.requireAuth, itemController.getItems);
+
+// Export item routes
+module.exports = router;
