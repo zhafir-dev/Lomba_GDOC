@@ -69,6 +69,7 @@ const login = async (req, res, next) => {
 
             // Store the authenticated user's ID in the session
             req.session.userId = user.id;
+            req.session.userRole = user.role;
 
             // Save the session before sending the response
             req.session.save((error) => {
@@ -100,32 +101,14 @@ const login = async (req, res, next) => {
 // Handle GET /auth/me
 const getMe = async (req, res, next) => {
     try {
-        // Find the currently authenticated user
-        const user = await prisma.user.findUnique({
-            where: {
-                id: req.session.userId
-            }
-        });
-
-        // Reject if the user no longer exists or is inactive
-        if (!user || !user.isActive) {
-            return res.status(401).json({
-                error: {
-                    code: 'AUTH_REQUIRED',
-                    message: 'Authentication is required.'
-                }
-            });
-        }
-
-        // Return user information without passwordHash
         return res.status(200).json({
             data: {
                 user: {
-                    id: user.id,
-                    name: user.name,
-                    email: user.email,
-                    role: user.role,
-                    isActive: user.isActive
+                    id: req.authUser.id,
+                    name: req.authUser.name,
+                    email: req.authUser.email,
+                    role: req.authUser.role,
+                    isActive: req.authUser.isActive
                 }
             }
         });

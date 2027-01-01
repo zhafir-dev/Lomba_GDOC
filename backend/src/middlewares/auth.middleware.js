@@ -1,70 +1,60 @@
-// Import Prisma database connection
 const prisma = require('../lib/prisma');
 
- // Middleware to check whether the user is authenticated
+const authRequired = (res) => res.status(401).json({
+    error: {
+        code: 'AUTH_REQUIRED',
+        message: 'Authentication is required.'
+    }
+});
+
+const getAuthenticatedUser = (req) => {
+    if (!req.session?.userId) {
+        return null;
+    }
+
+    return prisma.user.findUnique({
+        where: { id: req.session.userId },
+        select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            isActive: true
+        }
+    });
+};
+
 const requireAuth = async (req, res, next) => {
     try {
-        // Check whether the session contains a user ID
-        if (!req.session || !req.session.userId) {
-            return res.status(401).json({
-                error: {
-                    code: 'AUTH_REQUIRED',
-                    message: 'Authentication is required.'
-                }
-            });
+        if (!req.session?.userId) {
+            return authRequired(res);
         }
 
-        // Find the authenticated user in the database
-        const user = await prisma.user.findUnique({
-            where: {
-                id: req.session.userId
-            },
-            select: {
-                id: true,
-                isActive: true
-            }
-        });
+        const user = await getAuthenticatedUser(req);
 
-        // Reject missing or inactive accounts
         if (!user || !user.isActive) {
-            return res.status(401).json({
-                error: {
-                    code: 'AUTH_REQUIRED',
-                    message: 'Authentication is required.'
-                }
-            });
+            return authRequired(res);
         }
 
-        // Allow authenticated and active users to continue
+        req.authUser = user;
         next();
-
     } catch (error) {
-        // Pass unexpected errors to Express error handling
         next(error);
     }
 };
 
-// Middleware to check whether the user is an owner
 const requireOwner = async (req, res, next) => {
     try {
-        // Find the authenticated user in the database
-        const user = await prisma.user.findUnique({
-            where: {
-                id: req.session.userId
-            }
-        });
-
-        // Reject if the user does not exist or is inactive
-        if (!user || !user.isActive) {
-            return res.status(401).json({
-                error: {
-                    code: 'AUTH_REQUIRED',
-                    message: 'Authentication is required.'
-                }
-            });
+        if (!req.session?.userId) {
+            return authRequired(res);
         }
 
-        // Reject users who are not owners
+        const user = await getAuthenticatedUser(req);
+
+        if (!user || !user.isActive) {
+            return authRequired(res);
+        }
+
         if (user.role !== 'owner') {
             return res.status(403).json({
                 error: {
@@ -74,16 +64,13 @@ const requireOwner = async (req, res, next) => {
             });
         }
 
-        // Allow owners to continue
+        req.authUser = user;
         next();
-
     } catch (error) {
-        // Pass unexpected errors to Express error handling
         next(error);
     }
 };
 
-// Export the authentication middleware
 module.exports = {
     requireAuth,
     requireOwner

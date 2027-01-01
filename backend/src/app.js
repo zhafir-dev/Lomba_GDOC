@@ -4,6 +4,9 @@ require('dotenv/config');
 // Import Express
 const express = require('express');
 
+// Import CORS
+const cors = require('cors');
+
 // Import session libraries
 const session = require('express-session');
 const MemoryStore = require('memorystore')(session);
@@ -17,12 +20,42 @@ const stockMovementRoutes = require('./routes/stock-movement.route');
 const flockRoutes = require('./routes/flock.route');
 const healthRoutes = require('./routes/health.route');
 const dashboardRoutes = require('./routes/dashboard.route');
+const feedRuleRoutes = require('./routes/feed-rule.route');
+const supplierRoutes = require('./routes/supplier.route');
+const analysisRunRoutes = require('./routes/analysis-run.route');
+const purchasePlanRoutes = require('./routes/purchase-plan.route');
 
 // Create an Express application
 const app = express();
 
 // Parse incoming JSON requests
 app.use(express.json());
+
+const configuredOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
+const developmentOrigins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173'
+];
+
+app.use(cors({
+    credentials: true,
+    origin: (origin, callback) => {
+        if (!origin) {
+            return callback(null, true);
+        }
+
+        const allowedOrigins = process.env.NODE_ENV === 'production'
+            ? configuredOrigins
+            : [...configuredOrigins, ...developmentOrigins];
+
+        return callback(null, allowedOrigins.includes(origin));
+    }
+}));
 
 // Configure session middleware
 app.use(
@@ -44,8 +77,9 @@ app.use(
         // Cookie configuration
         cookie: {
             httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'lax',
+            secure: process.env.COOKIE_SECURE === 'true' ||
+                process.env.NODE_ENV === 'production',
+            sameSite: process.env.COOKIE_SAME_SITE || 'lax',
             maxAge: 8 * 60 * 60 * 1000 // 8 hours
         }
     })
@@ -60,6 +94,10 @@ app.use('/api/v1/batches', batchRoutes);
 app.use('/api/v1/stock-movements', stockMovementRoutes);
 app.use('/api/v1/flocks', flockRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
+app.use('/api/v1', feedRuleRoutes);
+app.use('/api/v1/suppliers', supplierRoutes);
+app.use('/api/v1/analysis-runs', analysisRunRoutes);
+app.use('/api/v1/purchase-plans', purchasePlanRoutes);
 
 // Export the Express application
 module.exports = app;
