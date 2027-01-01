@@ -8,6 +8,18 @@ node_modules/
 # Keep example environment files
 !.env.example
 
+# HTTP/cookie test artifacts
+**/cookie-test*
+**/test-cookie*
+**/cookie_test*
+**/test_cookie*
+**/*cookie*.txt
+**/*cookie*.json
+**/*cookie*.har
+**/*cookie*.log
+**/cookies.txt
+**/cookies.json
+
 # Generated Prisma Client
 backend/generated/
 
