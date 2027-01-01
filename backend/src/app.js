@@ -99,5 +99,40 @@ app.use('/api/v1/suppliers', supplierRoutes);
 app.use('/api/v1/analysis-runs', analysisRunRoutes);
 app.use('/api/v1/purchase-plans', purchasePlanRoutes);
 
+// Handle all errors as JSON responses
+app.use((error, req, res, next) => {
+    if (res.headersSent) {
+        return next(error);
+    }
+
+    let statusCode = error.statusCode || error.status || 500;
+    let code = 'INTERNAL_SERVER_ERROR';
+    let message = 'An unexpected error occurred.';
+
+    if (error.code === 'P2002') {
+        statusCode = 409;
+        code = 'DUPLICATE_ENTRY';
+        message = 'A record with this value already exists.';
+    } else if (error.code === 'P2025') {
+        statusCode = 404;
+        code = 'NOT_FOUND';
+        message = 'Record not found.';
+    } else if (statusCode >= 400 && statusCode < 500) {
+        code = error.code || 'BAD_REQUEST';
+        message = error.message || 'The request could not be processed.';
+    }
+
+    if (statusCode >= 500) {
+        console.error(error);
+    }
+
+    return res.status(statusCode).json({
+        error: {
+            code,
+            message
+        }
+    });
+});
+
 // Export the Express application
 module.exports = app;
