@@ -186,10 +186,13 @@ const requestAIAdvisory = async (forecast) => {
 
     try {
         const response = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
             {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': apiKey
+                },
                 body: JSON.stringify({
                     contents: [{
                         role: 'user',
@@ -234,6 +237,8 @@ const requestAIAdvisory = async (forecast) => {
 };
 
 const createAnalysisRun = async (req, res, next) => {
+    let runId;
+
     try {
         const run = await prisma.analysisRun.create({
             data: {
@@ -243,6 +248,7 @@ const createAnalysisRun = async (req, res, next) => {
                 aiSummaryLog: {}
             }
         });
+        runId = run.id;
 
         const forecast = await buildForecast();
         const advisory = await requestAIAdvisory(forecast);
@@ -266,6 +272,20 @@ const createAnalysisRun = async (req, res, next) => {
 
         return res.status(201).json({ data: completed });
     } catch (error) {
+        if (runId) {
+            try {
+                await prisma.analysisRun.update({
+                    where: { id: runId },
+                    data: {
+                        status: 'failed',
+                        finishedAt: new Date()
+                    }
+                });
+            } catch (statusError) {
+                console.error('Failed to mark analysis run as failed:', statusError);
+            }
+        }
+
         next(error);
     }
 };
