@@ -5,7 +5,7 @@ require('dotenv/config');
 const { PrismaPg } = require('@prisma/adapter-pg');
 
 //create access to database models (kayak prisma.user, prisma.item sama prisma.flock)
-const { PrismaClient } = require('../../generated/prisma/client.mts')
+const { PrismaClient } = require('../../generated/prisma');
 
 const adapter = new PrismaPg({
     connectionString: process.env.DATABASE_URL
