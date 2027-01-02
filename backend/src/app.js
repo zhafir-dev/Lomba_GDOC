@@ -41,27 +41,40 @@ const developmentOrigins = [
     'http://localhost:5173',
     'http://127.0.0.1:5173'
 ];
+const isOriginAllowed = (origin) => {
+    if (!origin) return true;
+    const allowedOrigins = process.env.NODE_ENV === 'production'
+        ? configuredOrigins
+        : [...configuredOrigins, ...developmentOrigins];
+    return allowedOrigins.includes(origin);
+};
 
 app.use(cors({
     credentials: true,
     origin: (origin, callback) => {
-        if (!origin) {
-            return callback(null, true);
-        }
-
-        const allowedOrigins = process.env.NODE_ENV === 'production'
-            ? configuredOrigins
-            : [...configuredOrigins, ...developmentOrigins];
-
-        return callback(null, allowedOrigins.includes(origin));
+        callback(null, isOriginAllowed(origin));
     }
 }));
+
+app.use((req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+        req.headers.origin &&
+        !isOriginAllowed(req.headers.origin)) {
+        return res.status(403).json({
+            error: {
+                code: 'FORBIDDEN_ORIGIN',
+                message: 'Request origin is not allowed.'
+            }
+        });
+    }
+    next();
+});
 
 // Configure session middleware
 app.use(
     session({
         // Secret used to sign the session cookie (ini line yang ngebuat middleware/system kita pake system cookie dan bukan bearer token)
-        secret: process.env.SESSION_SECRET,
+        secret: process.env.SESSION_SECRET || 'development-session-secret-change-me',
 
         // Use MemoryStore to store sessions temporarily
         store: new MemoryStore({
@@ -106,18 +119,35 @@ app.use((error, req, res, next) => {
     }
 
     let statusCode = error.statusCode || error.status || 500;
-    let code = 'INTERNAL_SERVER_ERROR';
+    let code = error.code || 'INTERNAL_ERROR';
     let message = 'An unexpected error occurred.';
 
     if (error.code === 'P2002') {
         statusCode = 409;
-        code = 'DUPLICATE_ENTRY';
-        message = 'A record with this value already exists.';
+        const target = String(error.meta?.target || '').toLowerCase();
+        if (target.includes('email')) {
+            code = 'DUPLICATE_EMAIL';
+            message = 'Email address is already registered.';
+        } else if (target.includes('batch')) {
+            code = 'DUPLICATE_BATCH';
+            message = 'A batch with this code already exists.';
+        } else {
+            code = 'IDEMPOTENCY_CONFLICT';
+            message = 'A record with this value already exists.';
+        }
     } else if (error.code === 'P2025') {
         statusCode = 404;
         code = 'NOT_FOUND';
         message = 'Record not found.';
-    } else if (statusCode >= 400 && statusCode < 500) {
+    } else if (error.code === 'P2003') {
+        statusCode = 404;
+        code = 'NOT_FOUND';
+        message = 'A referenced record was not found.';
+    } else if (error.type === 'entity.parse.failed') {
+        statusCode = 400;
+        code = 'INVALID_INPUT';
+        message = 'Request body contains invalid JSON.';
+    } else if (statusCode >= 400 && statusCode < 600 && error.code) {
         code = error.code || 'BAD_REQUEST';
         message = error.message || 'The request could not be processed.';
     }
@@ -126,12 +156,15 @@ app.use((error, req, res, next) => {
         console.error(error);
     }
 
-    return res.status(statusCode).json({
+    const response = {
         error: {
             code,
             message
         }
-    });
+    };
+    if (error.details) response.error.details = error.details;
+
+    return res.status(statusCode).json(response);
 });
 
 // Export the Express application

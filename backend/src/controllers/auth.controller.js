@@ -39,7 +39,9 @@ const login = async (req, res, next) => {
         if (!user || !user.isActive) {
             return res.status(401).json({
                 error: {
-                    code: 'INVALID_CREDENTIALS',
+                    code: user && !user.isActive
+                        ? 'ACCOUNT_INACTIVE'
+                        : 'INVALID_CREDENTIALS',
                     message: 'Invalid email or password.'
                 }
             });

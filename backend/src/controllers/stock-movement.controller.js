@@ -976,13 +976,13 @@ const recordOutgoingStock = async (req, res, next) => {
 
         if (
             typeof requestKey !== 'string' ||
-            requestKey.length === 0 ||
-            requestKey.length > 100
+            requestKey.length > 100 ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestKey)
         ) {
             return res.status(400).json({
                 error: {
                     code: 'INVALID_INPUT',
-                    message: 'requestKey must be a non-empty string of at most 100 characters.'
+                    message: 'requestKey must be a valid UUID.'
                 }
             });
         }
@@ -1413,13 +1413,13 @@ const recordStockAdjustment = async (req, res, next) => {
 
         if (
             typeof requestKey !== 'string' ||
-            requestKey.length === 0 ||
-            requestKey.length > 100
+            requestKey.length > 100 ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestKey)
         ) {
             return res.status(400).json({
                 error: {
                     code: 'INVALID_INPUT',
-                    message: 'requestKey must be a non-empty string of at most 100 characters.'
+                    message: 'requestKey must be a valid UUID.'
                 }
             });
         }

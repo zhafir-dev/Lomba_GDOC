@@ -104,9 +104,7 @@ const createUser = async (req, res, next) => {
 
         // Return the newly created user
         return res.status(201).json({
-            data: {
-                user: newUser
-            }
+            data: newUser
         });
 
     } catch (error) {
@@ -376,9 +374,7 @@ const updateUser = async (req, res, next) => {
 
         // Return the updated user
         return res.status(200).json({
-            data: {
-                user: updatedUser
-            }
+            data: updatedUser
         });
 
     } catch (error) {

@@ -38,6 +38,11 @@ const validateRuleInput = (body, requireItemId = true) => {
         'kgPerBirdDay',
         'sourceNote'
     ];
+    if (!requireItemId) {
+        if (Object.prototype.hasOwnProperty.call(body, 'itemId')) {
+            return 'itemId cannot be changed.';
+        }
+    }
     const unknownFields = Object.keys(body).filter(field => !allowedFields.includes(field));
 
     if (unknownFields.length > 0) {
@@ -104,8 +109,18 @@ const getFeedRulesByFlock = async (req, res, next) => {
             });
         }
 
+        const itemId = req.query.itemId;
+        if (itemId !== undefined && !isPositiveIntString(itemId)) {
+            return res.status(400).json({
+                error: { code: 'INVALID_INPUT', message: 'itemId must be a positive integer.' }
+            });
+        }
+
         const rules = await prisma.feedRule.findMany({
-            where: { flockId: flock.id },
+            where: {
+                flockId: flock.id,
+                ...(itemId ? { itemId: Number(itemId) } : {})
+            },
             orderBy: [{ ageFromDays: 'asc' }, { id: 'asc' }],
             include: {
                 item: {
@@ -237,6 +252,15 @@ const updateFeedRule = async (req, res, next) => {
             });
         }
 
+        if (Object.keys(req.body).length === 0) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'At least one updatable field must be provided.'
+                }
+            });
+        }
+
         const existing = await prisma.feedRule.findUnique({
             where: { id: Number(id) },
             select: { id: true, ageFromDays: true, ageToDays: true }
@@ -261,33 +285,10 @@ const updateFeedRule = async (req, res, next) => {
         }
 
         const data = {};
-        if (req.body.itemId !== undefined) data.itemId = req.body.itemId;
         if (req.body.ageFromDays !== undefined) data.ageFromDays = req.body.ageFromDays;
         if (req.body.ageToDays !== undefined) data.ageToDays = req.body.ageToDays;
         if (req.body.kgPerBirdDay !== undefined) data.kgPerBirdDay = req.body.kgPerBirdDay;
         if (req.body.sourceNote !== undefined) data.sourceNote = req.body.sourceNote.trim();
-
-        if (data.itemId !== undefined) {
-            const item = await prisma.item.findUnique({
-                where: { id: data.itemId },
-                select: { id: true, category: true, unit: true, isActive: true }
-            });
-
-            if (!item) {
-                return res.status(404).json({
-                    error: { code: 'NOT_FOUND', message: 'Item not found.' }
-                });
-            }
-
-            if (!item.isActive || item.category !== 'feed' || item.unit.trim().toLowerCase() !== 'kg') {
-                return res.status(422).json({
-                    error: {
-                        code: 'INVALID_INPUT',
-                        message: 'Feed rule item must be an active feed item using kg.'
-                    }
-                });
-            }
-        }
 
         const rule = await prisma.feedRule.update({
             where: { id: Number(id) },

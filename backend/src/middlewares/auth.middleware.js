@@ -33,6 +33,9 @@ const requireAuth = async (req, res, next) => {
         const user = await getAuthenticatedUser(req);
 
         if (!user || !user.isActive) {
+            if (req.session) {
+                req.session.destroy(() => {});
+            }
             return authRequired(res);
         }
 
@@ -52,6 +55,9 @@ const requireOwner = async (req, res, next) => {
         const user = await getAuthenticatedUser(req);
 
         if (!user || !user.isActive) {
+            if (req.session) {
+                req.session.destroy(() => {});
+            }
             return authRequired(res);
         }
 

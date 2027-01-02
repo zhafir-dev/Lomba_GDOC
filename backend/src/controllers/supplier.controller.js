@@ -144,6 +144,12 @@ const createSupplier = async (req, res, next) => {
             });
         }
 
+        if (address !== undefined && address !== null && address.length > 500) {
+            return res.status(400).json({
+                error: { code: 'INVALID_INPUT', message: 'address must not exceed 500 characters.' }
+            });
+        }
+
         if (isActive !== undefined && typeof isActive !== 'boolean') {
             return res.status(400).json({
                 error: { code: 'INVALID_INPUT', message: 'isActive must be a boolean.' }
@@ -227,6 +233,11 @@ const updateSupplier = async (req, res, next) => {
                 (typeof req.body.address !== 'string')) {
                 return res.status(400).json({
                     error: { code: 'INVALID_INPUT', message: 'address must be null or a string.' }
+                });
+            }
+            if (req.body.address !== null && req.body.address.length > 500) {
+                return res.status(400).json({
+                    error: { code: 'INVALID_INPUT', message: 'address must not exceed 500 characters.' }
                 });
             }
             data.address = req.body.address === null ? null : req.body.address.trim();

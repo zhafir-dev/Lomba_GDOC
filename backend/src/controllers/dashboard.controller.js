@@ -54,13 +54,27 @@ const diffDaysUtc = (fromStr, toStr) => {
 const getDashboard = async (req, res, next) => {
     try {
         const todayStr = getOperationalDate();
+        const category = req.query.category;
+
+        if (category !== undefined &&
+            !['feed', 'vitamin', 'medication', 'disinfectant', 'equipment'].includes(category)) {
+            return res.status(400).json({
+                error: {
+                    code: 'INVALID_INPUT',
+                    message: 'Invalid item category.'
+                }
+            });
+        }
 
         const [activeFlocksCount, items, activeBatches, recentMovements] = await Promise.all([
             prisma.flock.count({
                 where: { isActive: true }
             }),
             prisma.item.findMany({
-                where: { isActive: true },
+                where: {
+                    isActive: true,
+                    ...(category ? { category } : {})
+                },
                 orderBy: { id: 'asc' },
                 select: {
                     id: true,
@@ -73,7 +87,11 @@ const getDashboard = async (req, res, next) => {
             }),
             prisma.batch.findMany({
                 where: {
-                    remainingQty: { gt: 0 }
+                    remainingQty: { gt: 0 },
+                    item: {
+                        isActive: true,
+                        ...(category ? { category } : {})
+                    }
                 },
                 orderBy: [
                     { expiryDate: 'asc' },
@@ -120,6 +138,7 @@ const getDashboard = async (req, res, next) => {
         let totalUsableMilli = 0n;
         const nearExpiryAlerts = [];
         const expiredBatches = [];
+        const heldBatches = activeBatches.filter(batch => batch.state === 'held');
 
         for (const batch of activeBatches) {
             const remMilli = toMilli(batch.remainingQty);
@@ -183,7 +202,7 @@ const getDashboard = async (req, res, next) => {
                 usableMilli: 0n
             };
 
-            if (minMilli > 0n && bucket.usableMilli <= minMilli) {
+            if (bucket.usableMilli <= minMilli) {
                 lowStockAlerts.push({
                     code: 'LOW_STOCK',
                     itemId: item.id,
@@ -197,24 +216,82 @@ const getDashboard = async (req, res, next) => {
             }
         }
 
+        const alerts = [
+            ...lowStockAlerts,
+            ...nearExpiryAlerts,
+            ...expiredBatches
+        ];
+
+        const pendingPlans = await prisma.purchasePlan.count({
+            where: { status: 'pending' }
+        });
+
+        const stalePlans = await prisma.purchasePlan.findMany({
+            where: { status: 'pending' },
+            select: { id: true, runId: true, itemId: true }
+        });
+        const staleAlerts = [];
+
+        for (const plan of stalePlans) {
+            const run = await prisma.analysisRun.findUnique({
+                where: { id: plan.runId },
+                select: { aiSummaryLog: true }
+            });
+            if (!run?.aiSummaryLog?.fingerprint) {
+                staleAlerts.push({
+                    code: 'STALE_ANALYSIS',
+                    planId: plan.id,
+                    itemId: plan.itemId
+                });
+            }
+
+            const forecastAlerts = await prisma.analysisRun.findMany({
+                where: { status: 'success' },
+                orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+                take: 10,
+                select: {
+                    id: true,
+                    startedAt: true,
+                    inputSnapshot: true,
+                    aiSummaryLog: true
+                }
+            });
+
+            const latestRunByItem = new Map();
+            for (const run of forecastAlerts) {
+                const itemId = run.inputSnapshot?.itemId;
+                if (itemId && !latestRunByItem.has(itemId)) {
+                    latestRunByItem.set(itemId, run);
+                }
+            }
+
+            for (const [itemId, run] of latestRunByItem) {
+                const item = items.find(candidate => candidate.id === itemId);
+                if (!item) continue;
+                staleAlerts.push({
+                    code: 'FORECAST_EVIDENCE',
+                    itemId,
+                    itemName: item.name,
+                    analysisRunId: run.id,
+                    asOfDate: run.startedAt,
+                    outcome: run.aiSummaryLog?.outcome || null
+                });
+            }
+        }
+
         return res.status(200).json({
             data: {
-                operationalDate: todayStr,
+                asOfDate: todayStr,
                 summary: {
-                    activeItemsCount: items.length,
-                    activeFlocksCount,
-                    activeBatchesCount: activeBatches.length,
-                    totalPhysicalQty: formatMilli(totalPhysicalMilli),
-                    totalUsableQty: formatMilli(totalUsableMilli),
-                    lowStockCount: lowStockAlerts.length,
-                    nearExpiryCount: nearExpiryAlerts.length,
-                    expiredBatchesCount: expiredBatches.length
+                    activeItems: items.length,
+                    activeFlocks: activeFlocksCount,
+                    lowStockItems: lowStockAlerts.length,
+                    nearExpiryBatches: nearExpiryAlerts.length,
+                    expiredBatches: expiredBatches.length,
+                    heldBatches: heldBatches.length,
+                    pendingPlans
                 },
-                alerts: {
-                    lowStock: lowStockAlerts,
-                    nearExpiry: nearExpiryAlerts,
-                    expired: expiredBatches
-                },
+                alerts: [...alerts, ...staleAlerts],
                 recentMovements: recentMovements.map((m) => ({
                     id: m.id,
                     type: m.type,
